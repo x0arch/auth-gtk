@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="256" y1="20" x2="256" y2="492" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#25232c"/>
+      <stop offset="100%" stop-color="#16151b"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="256" y1="108" x2="256" y2="404" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a982ff"/>
+      <stop offset="100%" stop-color="#7350ff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Matte dark squircle -->
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bg)"/>
+  <rect x="22" y="22" width="468" height="468" rx="110" stroke="#ffffff" stroke-opacity="0.10" stroke-width="4"/>
+
+  <!-- Thick 2FA countdown ring (lifted dim track + 270° clockwise sweep) -->
+  <circle cx="256" cy="256" r="148" stroke="#4c4763" stroke-width="54"/>
+  <path d="M256 108A148 148 0 1 1 108 256" stroke="url(#ring)" stroke-width="54" stroke-linecap="round"/>
+
+  <!-- Bold center keyhole -->
+  <circle cx="256" cy="236" r="29" fill="#f4f2ff"/>
+  <path d="M240 250H272L280 310C280.6 314.4 277.2 318 272.8 318H239.2C234.8 318 231.4 314.4 232 310L240 250Z" fill="#f4f2ff"/>
+</svg>

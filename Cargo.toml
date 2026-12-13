@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "vendor/proton-pass-derive",
+    "vendor/proton-pass-totp",
+    "vendor/proton-authenticator",
+    "crates/auth-core",
+    "crates/auth-sync",
+    "crates/auth-gtk",
+]
+
+[workspace.package]
+version = "2.3.5"
+edition = "2024"
+license = "GPL-3.0"
+
+[workspace.dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.44", features = ["full"] }
+tsify = { version = "0.5", features = ["wasm-bindgen", "js", "json"] }
+uniffi = { version = "0.32" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

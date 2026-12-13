@@ -1,0 +1,105 @@
+/* AuthGTK GTK4 / Libadwaita Stylesheet */
+
+/* Proton Dark Theme */
+.dark-theme,
+window.background {
+    background-color: #1c1b22;
+    background-image: linear-gradient(180deg, #3a3836 0%, #1c1b22 100%);
+    color: #ffffff;
+}
+
+/* TOTP / Steam entry card */
+.item-card {
+    background-color: #24222e;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.03) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 18px;
+    padding: 14px 18px;
+    margin: 6px 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.item-card:hover {
+    background-color: #2d2a3a;
+    border-color: rgba(109, 74, 255, 0.5);
+}
+
+.item-card:active {
+    background-color: #201e29;
+}
+
+/* Service icon container */
+.item-icon-box {
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 10px;
+    background-color: #2b2738;
+    color: #b578d9;
+    font-weight: bold;
+    font-size: 18px;
+}
+
+/* Service title and account label */
+.item-issuer {
+    font-size: 15px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.item-account {
+    font-size: 13px;
+    color: #a09fa6;
+}
+
+/* Numeric TOTP code */
+.item-code {
+    font-size: 24px;
+    font-weight: 700;
+    font-family: monospace, sans-serif;
+    letter-spacing: 2px;
+    color: #ffffff;
+}
+
+/* Code about to expire (< 5 seconds remaining) */
+.item-code.expiring {
+    color: #ff595e;
+}
+
+/* Pill-shaped add CTA and Proton accent buttons */
+.cta-button {
+    background-image: linear-gradient(180deg, #7350ff 0%, #453099 100%);
+    color: #ffffff;
+    font-weight: 600;
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    padding: 8px 18px;
+}
+
+.cta-button:hover {
+    background-image: linear-gradient(180deg, #8160ff 0%, #4f38ad 100%);
+}
+
+.cta-button:active {
+    background-image: linear-gradient(180deg, #6440eb 0%, #3a2785 100%);
+}
+
+/* Pill-shaped search entry */
+.search-pill {
+    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    padding: 6px 14px;
+}
+
+.search-pill:focus-within {
+    border-color: #6d4aff;
+}
+
+/* Entry note */
+.item-note {
+    font-size: 11px;
+    color: #7d7c83;
+    font-style: italic;
+}

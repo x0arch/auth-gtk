@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    container: fedora:41
+
+    steps:
+      - name: Install system dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git \
+            curl \
+            ca-certificates \
+            gcc \
+            gcc-c++ \
+            pkgconf-pkg-config \
+            gtk4-devel \
+            libadwaita-devel \
+            fontconfig-devel \
+            sqlite-devel \
+            dbus-devel \
+            openssl-devel
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked -p auth-core -p auth-sync
+
+      - name: Build release binary
+        run: cargo build --locked --release -p auth-gtk --bin proton-authenticator

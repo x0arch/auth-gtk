@@ -1,0 +1,29 @@
+[package]
+name = "auth-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+auth-core = { path = "../auth-core" }
+proton-authenticator = { path = "../../vendor/proton-authenticator" }
+
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+tokio.workspace = true
+pgp = { version = "0.15", default-features = false }
+num-bigint = "0.4"
+num-traits = "0.2"
+rand = "0.9"
+sha2 = "0.11"
+bcrypt = "0.17"
+base64 = "0.23"
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2.0"
+log = "0.4"
+
+aes-gcm = "0.10"
+url = "2"
+urlencoding = "2.1"
+rand08 = { package = "rand", version = "0.8" }
+zeroize = { version = "1.8", features = ["derive"] }

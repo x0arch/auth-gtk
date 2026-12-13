@@ -1,0 +1,20 @@
+pkgname=proton-authenticator-rs
+pkgver=2.3.5
+pkgrel=10
+pkgdesc='AuthGTK: unofficial native Rust and GTK4 2FA client with Proton sync'
+arch=('x86_64')
+license=('GPL-3.0-only')
+depends=('gtk4' 'libadwaita' 'fontconfig' 'python-gobject' 'webkitgtk-6.0')
+makedepends=('rust' 'pkgconf')
+options=('!debug' '!strip' '!lto')
+
+build() {
+    cd "$startdir/../.."
+    cargo build --locked --release -p auth-gtk --bin proton-authenticator
+}
+
+package() {
+    install -Dm755 "$startdir/../../target/release/proton-authenticator" "$pkgdir/usr/bin/proton-authenticator-rs"
+    install -Dm644 "$startdir/io.github.x0arch.AuthGtk.desktop" "$pkgdir/usr/share/applications/io.github.x0arch.AuthGtk.desktop"
+    install -Dm644 "$startdir/../../resources/app-icon.png" "$pkgdir/usr/share/pixmaps/io.github.x0arch.AuthGtk.png"
+}

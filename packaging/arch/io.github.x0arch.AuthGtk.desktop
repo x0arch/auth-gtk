@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AuthGTK
+Comment=Native GTK4 two-factor authentication (2FA) client
+Exec=proton-authenticator-rs
+Icon=io.github.x0arch.AuthGtk
+Terminal=false
+Categories=Utility;Security;
+Keywords=2fa;otp;totp;authenticator;gtk;
+StartupWMClass=io.github.x0arch.AuthGtk
