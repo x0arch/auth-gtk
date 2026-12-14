@@ -4,12 +4,25 @@
   <img src="resources/app-icon.png" width="72" height="72" alt="AuthGTK icon">
 </p>
 
-An unofficial native Rust and GTK4/Libadwaita 2FA desktop client for Linux with Proton Authenticator end-to-end encrypted sync support.
+Find a two-factor code by typing an account name, copy it and return to your login. AuthGTK runs locally on Linux with optional Proton Authenticator sync.
 
 > [!WARNING]
 > **Unofficial client, not affiliated with Proton AG.** To sync, it identifies itself to Proton's servers as the official app, which Proton may restrict or block. Use at your own risk and keep a backup of your codes.
 > - Cloud sync talks to Proton's undocumented/private API endpoints (`authenticator-api.proton.me`); upstream API changes can break sync without notice.
 > - This codebase has **not** undergone an independent third-party security audit. Review the source code yourself before storing sensitive 2FA secrets.
+
+## Try a restore before relying on backups
+
+1. In a disposable Linux user account, stay signed out of Proton. Add one dummy entry with a unique label and test data unrelated to any real account.
+2. Open **Settings** (`Ctrl+,`) → **Manage your data** → **Export**. Choose a test password, confirm it with **Use this password**, and save the encrypted JSON.
+3. In a separate empty test profile, open **Settings** → **Manage your data** → **Import** → **Proton Authenticator**. Select the JSON and enter the export password.
+4. Confirm the label appears exactly once and the two test entries show the same code during the same time interval. Keep your original vault intact throughout the check.
+
+To check the file format with synthetic data alone, run the following from the repository root. This test checks a successful round trip and rejection of missing and incorrect passwords.
+
+```bash
+cargo test --locked -p auth-core backup::tests::test_official_encrypted_export_import_roundtrip
+```
 
 ## Screenshots
 
