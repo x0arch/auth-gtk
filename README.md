@@ -1,5 +1,9 @@
 # Orbit
 
+<p align="left">
+  <img src="resources/app-icon.png" width="72" height="72" alt="Orbit icon">
+</p>
+
 A native Linux authenticator built with Rust, GTK4 and Libadwaita. Generate TOTP and Steam Guard codes offline, or enable sync with Proton Authenticator.
 
 > [!WARNING]
