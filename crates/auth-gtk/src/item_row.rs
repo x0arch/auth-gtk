@@ -5,7 +5,7 @@ use crate::timer_ring::TimerRing;
 use auth_core::models::AuthenticatorItem;
 use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::prelude::*;
-use gtk4::{Align, Box, Button, Label, Orientation, Picture};
+use gtk4::{Align, Box, Label, Orientation, Picture};
 use libadwaita::prelude::BinExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,11 +15,12 @@ use std::time::Duration;
 pub struct ItemRow {
     pub container: AnimatedCard,
     pub item: Rc<RefCell<AuthenticatorItem>>,
-    pub next_button: Button,
     issuer_label: Label,
     account_label: Label,
     icon: RoundedIcon,
+    sync_spinner: gtk4::Spinner,
     code_label: AnimatedCode,
+    pub(crate) next_box: Box,
     next_code_label: Label,
     timer_ring: TimerRing,
     pub(crate) raw_code: Rc<RefCell<String>>,
@@ -70,12 +71,19 @@ impl ItemRow {
         logo_container.set_halign(Align::Start);
 
         // Look up a local service icon scaled to 36x36px
-        set_brand_icon(
-            &logo_container,
-            &item_rc.borrow().payload.issuer,
-            &item_rc.borrow().payload.name,
-        );
-        top_row.append(&logo_container);
+        set_brand_icon(&logo_container, &item_rc.borrow().payload.issuer);
+        let logo_overlay = gtk4::Overlay::new();
+        logo_overlay.set_child(Some(&logo_container));
+        let sync_spinner = gtk4::Spinner::builder()
+            .halign(Align::End)
+            .valign(Align::Start)
+            .css_classes(["osd", "circular"])
+            .can_target(false)
+            .visible(false)
+            .build();
+        sync_spinner.update_property(&[gtk4::accessible::Property::Label("Waiting to sync")]);
+        logo_overlay.add_overlay(&sync_spinner);
+        top_row.append(&logo_overlay);
 
         // Text column: service title + account label
         let title_box = Box::new(Orientation::Vertical, 1);
@@ -103,6 +111,7 @@ impl ItemRow {
         }
         title_box.append(&account_lbl);
         top_row.append(&title_box);
+        container.set_search_labels(&issuer_lbl, &account_lbl);
 
         // Circular countdown ring (TimerRing)
         let timer_ring = TimerRing::new();
@@ -146,28 +155,18 @@ impl ItemRow {
         next_code_label.set_attributes(Some(&line_height));
         next_box.append(&next_code_label);
 
-        let next_button = Button::builder()
-            .child(&next_box)
-            .halign(Align::End)
-            .valign(Align::Center)
-            .has_frame(false)
-            .css_classes(["item-next-copy-button"])
-            .tooltip_text("Copy next code")
-            .build();
-        next_button.set_size_request(88, -1);
-        next_button.set_cursor_from_name(Some("pointer"));
-        next_button.update_property(&[gtk4::accessible::Property::Label("Copy next code")]);
-        bottom_row.append(&next_button);
+        bottom_row.append(&next_box);
         content.append(&bottom_row);
 
         Self {
             container,
             item: item_rc,
-            next_button,
             issuer_label: issuer_lbl,
             account_label: account_lbl,
             icon: logo_container,
+            sync_spinner,
             code_label,
+            next_box,
             next_code_label,
             timer_ring,
             raw_code,
@@ -191,6 +190,12 @@ impl ItemRow {
         valid
     }
 
+    pub fn update_sync_indicator(&self, enabled: bool) {
+        let pending = enabled && self.item.borrow().sync_metadata.is_none();
+        self.sync_spinner.set_visible(pending);
+        self.sync_spinner.set_spinning(pending);
+    }
+
     pub fn refresh_labels(&self) {
         let item = self.item.borrow();
         self.container
@@ -204,7 +209,7 @@ impl ItemRow {
         self.account_label.set_text(&item.payload.name);
         self.account_label
             .set_visible(!item.payload.issuer.is_empty());
-        set_brand_icon(&self.icon, &item.payload.issuer, &item.payload.name);
+        set_brand_icon(&self.icon, &item.payload.issuer);
     }
 
     pub fn update_timer_duration(&self, now: Duration) {
@@ -309,11 +314,28 @@ fn format_otp_code(code: &str) -> String {
         .join(" ")
 }
 
-fn set_brand_icon(icon: &RoundedIcon, issuer: &str, account: &str) {
+fn brand_texture(path: &str) -> Option<gtk4::gdk::Texture> {
+    thread_local! {
+        static LOGOS: RefCell<std::collections::HashMap<String, gtk4::gdk::Texture>> =
+            RefCell::default();
+    }
+    LOGOS.with(|logos| {
+        let mut logos = logos.borrow_mut();
+        if let Some(texture) = logos.get(path) {
+            return Some(texture.clone());
+        }
+        let pixbuf = Pixbuf::from_resource_at_scale(path, 36, 36, false).ok()?;
+        let texture = gtk4::gdk::Texture::for_pixbuf(&pixbuf);
+        logos.insert(path.to_owned(), texture.clone());
+        Some(texture)
+    })
+}
+
+fn set_brand_icon(icon: &RoundedIcon, issuer: &str) {
     icon.remove_css_class("item-logo-fallback");
-    if let Some(path) = resolve_brand_icon(issuer, account) {
-        if let Ok(pixbuf) = Pixbuf::from_resource_at_scale(&path, 36, 36, false) {
-            let picture = Picture::for_paintable(&gtk4::gdk::Texture::for_pixbuf(&pixbuf));
+    if let Some(path) = resolve_brand_icon(issuer) {
+        if let Some(texture) = brand_texture(&path) {
+            let picture = Picture::for_paintable(&texture);
             picture.set_size_request(36, 36);
             picture.set_can_shrink(true);
             picture.add_css_class("item-logo-image");
@@ -336,36 +358,43 @@ fn set_brand_icon(icon: &RoundedIcon, issuer: &str, account: &str) {
     icon.set_child(Some(&label));
 }
 
-fn resolve_brand_icon(issuer: &str, account: &str) -> Option<String> {
-    let text = format!("{} {}", issuer, account).to_lowercase();
+fn resolve_brand_icon(issuer: &str) -> Option<String> {
+    use gtk4::{gio, glib};
+    use proton_authenticator::TOTPIssuerMapper;
+    use std::sync::{LazyLock, Once};
 
-    let candidates = [
-        ("roblox", "roblox.png"),
-        ("google", "google.png"),
-        ("vk", "vk.png"),
-        ("nvidia", "nvidia.png"),
-        ("inst", "inst.png"),
-        ("bybit", "bybit.png"),
-        ("github", "github.png"),
-        ("tiktok", "tiktok.png"),
-        ("proton", "proton.png"),
-        ("okx", "okx.png"),
-        ("microsoft", "microsoft.png"),
-        ("leomail", "microsoft.png"),
-        ("discord", "discord.png"),
-        ("steam", "steam.png"),
-    ];
+    static ISSUERS: LazyLock<TOTPIssuerMapper> = LazyLock::new(TOTPIssuerMapper::new);
+    static CATALOG: Once = Once::new();
+    CATALOG.call_once(|| {
+        let bytes = glib::Bytes::from_static(include_bytes!("../resources/services.gresource"));
+        gio::resources_register(&gio::Resource::from_data(&bytes).expect("service logos"));
+    });
 
-    for (needle, file) in candidates {
-        if text.contains(needle) {
-            let p = format!("/io/github/x0arch/AuthGtk/icons/{file}");
-            if gtk4::gio::resources_lookup_data(&p, gtk4::gio::ResourceLookupFlags::NONE).is_ok() {
-                return Some(p);
-            }
-        }
+    let issuer = issuer.trim().to_ascii_lowercase();
+    let key = match issuer.as_str() {
+        "chatgpt" => "openai",
+        "inst" => "instagram",
+        "leomail" => "microsoft",
+        "nvidia" => return Some("/io/github/x0arch/AuthGtk/icons/nvidia.png".into()),
+        other => other,
+    };
+    let domain = ISSUERS.lookup(key)?.domain;
+    if domain == "github.com" {
+        return Some("/io/github/x0arch/AuthGtk/services/github.com.png".into());
     }
-
-    None
+    // Prefer the existing high-resolution artwork where available.
+    let local = match domain.as_str() {
+        "openai.com" => "chatgpt",
+        "instagram.com" => "inst",
+        "proton.me" => "proton",
+        _ => key,
+    };
+    let path = format!("/io/github/x0arch/AuthGtk/icons/{local}.png");
+    if gio::resources_get_info(&path, gio::ResourceLookupFlags::NONE).is_ok() {
+        return Some(path);
+    }
+    let path = format!("/io/github/x0arch/AuthGtk/services/{domain}.png");
+    gio::resources_get_info(&path, gio::ResourceLookupFlags::NONE).ok().map(|_| path)
 }
 
 fn countdown_progress_duration(now: Duration, period: u32) -> (f64, u32) {
@@ -393,7 +422,43 @@ fn countdown_progress(now_f64: f64, period: u32) -> (f64, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{countdown_progress, countdown_progress_duration};
+    use super::{countdown_progress, countdown_progress_duration, resolve_brand_icon};
+
+    #[test]
+    fn icons_match_only_complete_issuers() {
+        gtk4::gio::resources_register_include!("auth.gresource").unwrap();
+        assert!(resolve_brand_icon(" ChatGPT ").unwrap().ends_with("/chatgpt.png"));
+        assert_eq!(resolve_brand_icon("OPENAI"), resolve_brand_icon("ChatGPT"));
+        assert!(resolve_brand_icon("Google").unwrap().ends_with("/google.png"));
+        assert_eq!(resolve_brand_icon("example@googlemail.com"), None);
+        assert_eq!(resolve_brand_icon("Instant"), None);
+        assert_eq!(resolve_brand_icon(""), None);
+    }
+
+    #[test]
+    fn bundled_service_icons_load() {
+        gtk4::gio::resources_register_include!("auth.gresource").unwrap();
+        for issuer in [
+            "ChatGPT",
+            "Roblox",
+            "Google",
+            "VK",
+            "Instagram",
+            "Bybit",
+            "GitHub",
+            "TikTok",
+            "ProtonMail",
+            "OKX",
+            "Microsoft",
+            "Discord",
+            "NVIDIA",
+            "Dropbox",
+            "Amazon Web Services",
+        ] {
+            let path = resolve_brand_icon(issuer).unwrap_or_else(|| panic!("{issuer}"));
+            super::Pixbuf::from_resource_at_scale(&path, 36, 36, false).unwrap();
+        }
+    }
     use auth_core::codes::CodeClock;
     use std::time::Duration;
 
@@ -445,7 +510,8 @@ mod tests {
             assert!((frac_exact - 1.0).abs() < f64::EPSILON);
         }
 
-        let (fraction, seconds) = countdown_progress_duration(Duration::new(1_797_075_389, 500_000_000), 0);
+        let (fraction, seconds) =
+            countdown_progress_duration(Duration::new(1_797_075_389, 500_000_000), 0);
         assert!(fraction.is_finite() && (0.0..=1.0).contains(&fraction));
         assert_eq!(seconds, 1);
     }

@@ -59,12 +59,24 @@ mod imp {
             let center_y = height / 2.0;
             let radius = (size / 2.0) - 3.0;
 
-            let cr = match snapshot.append_cairo(&gtk4::graphene::Rect::new(0.0, 0.0, width, height)) {
-                cr => cr,
-            };
-
             let fraction = self.state.fraction.get().clamp(0.0, 1.0);
             let secs = self.state.seconds_left.get();
+            let dark = libadwaita::StyleManager::default().is_dark();
+            // Cards on the same countdown share one Cairo recording.
+            type RingKey = (f32, f32, f64, u32, bool);
+            thread_local! {
+                static LAST: std::cell::RefCell<Option<(RingKey, gtk4::gsk::RenderNode)>> =
+                    const { std::cell::RefCell::new(None) };
+            }
+            let key = (width, height, fraction, secs, dark);
+            if let Some(node) = LAST.with_borrow(|last| {
+                last.as_ref().filter(|(k, _)| *k == key).map(|(_, node)| node.clone())
+            }) {
+                snapshot.append_node(node);
+                return;
+            }
+            let ring = gtk4::Snapshot::new();
+            let cr = ring.append_cairo(&gtk4::graphene::Rect::new(0.0, 0.0, width, height));
 
             // Matches OTPDonut.tsx arc geometry:
             // startAngle = -PI / 2 (12 o'clock)
@@ -72,9 +84,14 @@ mod imp {
             let start_angle = -std::f64::consts::FRAC_PI_2;
             let end_angle = start_angle + (1.0 - fraction) * (2.0 * std::f64::consts::PI);
 
+            let set_color = |night: [u8; 3], day: [u8; 3]| {
+                let [r, g, b] = if dark { night } else { day };
+                cr.set_source_rgb(r as f64 / 255., g as f64 / 255., b as f64 / 255.);
+            };
+
             // 1. Background (empty) ring track from start_angle to end_angle
             cr.set_line_width(3.0);
-            cr.set_source_rgb(48.0/255.0,45.0/255.0,69.0/255.0);
+            set_color([48, 45, 69], [236, 229, 255]);
             let _ = cr.arc(
                 center_x as f64,
                 center_y as f64,
@@ -88,13 +105,13 @@ mod imp {
             if fraction > 0.0 {
                 if secs <= 5 {
                     // Danger (red)
-                    cr.set_source_rgb(240.0/255.0,143.0/255.0,164.0/255.0);
+                    set_color([240, 143, 164], [204, 45, 79]);
                 } else if secs <= 10 {
                     // Warning (amber)
-                    cr.set_source_rgb(1.0,184.0/255.0,77.0/255.0);
+                    set_color([255, 184, 77], [230, 82, 0]);
                 } else {
-                    // --primary from the original Authenticator dark theme.
-                    cr.set_source_rgb(167.0/255.0,121.0/255.0,1.0);
+                    // --primary from the original Authenticator themes.
+                    set_color([167, 121, 255], [138, 110, 255]);
                 }
 
                 let _ = cr.arc(
@@ -112,13 +129,18 @@ mod imp {
             cr.select_font_face("Inter", gtk4::cairo::FontSlant::Normal, gtk4::cairo::FontWeight::Normal);
             cr.set_font_size(12.0);
 
-            cr.set_source_rgb(223.0/255.0,223.0/255.0,223.0/255.0);
+            set_color([223, 223, 223], [82, 82, 122]);
 
             if let Ok(extents) = cr.text_extents(&text) {
                 let x = center_x as f64 - (extents.width() / 2.0 + extents.x_bearing());
                 let y = center_y as f64 - (extents.height() / 2.0 + extents.y_bearing());
                 cr.move_to(x, y);
                 let _ = cr.show_text(&text);
+            }
+            drop(cr);
+            if let Some(node) = ring.to_node() {
+                snapshot.append_node(&node);
+                LAST.set(Some((key, node)));
             }
         }
     }

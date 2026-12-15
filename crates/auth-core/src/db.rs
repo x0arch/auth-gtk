@@ -392,6 +392,16 @@ impl Database {
 
     /// Import as one transaction. Existing IDs and their sync metadata are preserved.
     pub fn import_items(&self, items: &[AuthenticatorItem], storage_key: &[u8]) -> Result<usize, DbError> {
+        let (added, updated) = self.import_items_with_counts(items, storage_key)?;
+        Ok(added + updated)
+    }
+
+    /// Return (added, updated). Existing sync identities and positions belong to this vault.
+    pub fn import_items_with_counts(
+        &self,
+        items: &[AuthenticatorItem],
+        storage_key: &[u8],
+    ) -> Result<(usize, usize), DbError> {
         let payloads = items.iter().map(|item| {
             let serialized = Zeroizing::new(serde_json::to_vec(&item.payload)?);
             Ok((item.id(), encrypt(&serialized, storage_key, EncryptionTag::LocalItem)?))
@@ -399,17 +409,24 @@ impl Database {
         let mut conn = self.connection()?;
         let transaction = conn.transaction()?;
         let mut order: i64 = transaction.query_row("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM items", [], |row| row.get(0))?;
-        let mut imported = 0;
+        let now = chrono::Utc::now().timestamp();
+        let mut added = 0;
         for (id, encrypted) in payloads {
-            let changed = transaction.execute(
-                "INSERT INTO items (id, encrypted_data, local_modify_time, sort_order) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO NOTHING",
-                params![id, encrypted, chrono::Utc::now().timestamp(), order],
+            let updated = transaction.execute(
+                "UPDATE items SET encrypted_data = ?2, local_modify_time = ?3, sync_state = ?4 WHERE id = ?1",
+                params![id, encrypted, now, SyncState::PendingSync as i64],
             )?;
-            imported += changed;
-            order += changed as i64;
+            if updated == 0 {
+                transaction.execute(
+                    "INSERT INTO items (id, encrypted_data, local_modify_time, sort_order) VALUES (?1, ?2, ?3, ?4)",
+                    params![id, encrypted, now, order],
+                )?;
+                added += 1;
+                order += 1;
+            }
         }
         transaction.commit()?;
-        Ok(imported)
+        Ok((added, items.len() - added))
     }
 
     pub fn store_remote_key(
@@ -542,6 +559,36 @@ mod tests {
             sync_metadata: Some(ItemSyncMetadata { entry_id: format!("remote-{id}"), key_id: "test-key".into(), revision: 7, modify_time: 100, state: SyncState::Synced }),
             local_modify_time: Some(99), sort_order: order,
         }
+    }
+
+    #[test]
+    fn reimport_preserves_order_and_remote_identity_and_queues_changes() {
+        let db = Database::open_in_memory().unwrap();
+        let key = generate_encryption_key();
+        let original = ordered_item("a", 10);
+        db.insert_item(&original, &key).unwrap();
+        let mut deleted = ordered_item("b", 20);
+        deleted.sync_metadata.as_mut().unwrap().state = SyncState::PendingToDelete;
+        db.insert_item(&deleted, &key).unwrap();
+
+        let mut replacement = ordered_item("a", 0);
+        replacement.payload.name = "updated".into();
+        replacement.sync_metadata = None;
+        let batch = [ordered_item("b", 0), replacement, ordered_item("c", 0)];
+        assert_eq!(db.import_items_with_counts(&batch, &key).unwrap(), (1, 2));
+        let items = db.list_items(&key).unwrap();
+        assert_eq!(items.iter().map(|i| (i.id(), i.sort_order)).collect::<Vec<_>>(),
+                   [("a", 10), ("b", 20), ("c", 21)]);
+        assert_eq!(items[0].payload.name, "updated");
+        for (item, old) in items.iter().zip([original, deleted]) {
+            let mut expected = old.sync_metadata.unwrap();
+            expected.state = SyncState::PendingSync;
+            assert_eq!(item.sync_metadata.as_ref(), Some(&expected));
+            assert!(item.local_modify_time > old.local_modify_time);
+        }
+        assert!(items[2].sync_metadata.is_none());
+        assert_eq!(db.import_items(&batch, &key).unwrap(), 3);
+        assert_eq!(db.list_items(&key).unwrap().len(), 3);
     }
 
     #[test]

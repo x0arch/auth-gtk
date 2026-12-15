@@ -177,6 +177,166 @@ fn build_modal(title: &str, width: i32, compact: bool) -> (libadwaita::Dialog, B
     (dialog, content, label)
 }
 
+// Only the picker uses the portal. This process never opens the database or keyring.
+const PICKER_ARG: &str = "--orbit-file-chooser";
+const BACKUP_NAME: &str = "proton_authenticator_backup.json";
+
+pub fn run_file_chooser() -> Option<gtk4::glib::ExitCode> {
+    use gtk4::{gio, glib, FileDialog, FileFilter, Window};
+    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(PICKER_ARG)) {
+        return None;
+    }
+    let mut args = std::env::args().skip(2);
+    let (Some(mode), Some(title)) = (args.next(), args.next()) else {
+        return Some(glib::ExitCode::FAILURE);
+    };
+    // Probe in this helper so a missing portal falls back without a GTK error dialog.
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return Some(glib::ExitCode::FAILURE);
+    };
+    let version = bus.call_sync(
+        Some("org.freedesktop.portal.Desktop"),
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&("org.freedesktop.portal.FileChooser", "version").to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        2000,
+        gio::Cancellable::NONE,
+    );
+    if version.is_err() || gtk4::init().is_err() {
+        return Some(glib::ExitCode::FAILURE);
+    }
+    let dialog = FileDialog::builder().title(title).modal(true).build();
+    let filters = gio::ListStore::new::<FileFilter>();
+    for arg in args {
+        let Ok(value) = glib::Variant::parse(Some(glib::VariantTy::new("(sa(us))").unwrap()), &arg) else {
+            return Some(glib::ExitCode::FAILURE);
+        };
+        filters.append(&FileFilter::from_gvariant(&value));
+    }
+    if filters.n_items() > 0 {
+        dialog.set_filters(Some(&filters));
+    }
+    if mode != "folder" {
+        dialog.set_initial_folder(default_downloads_folder().as_ref());
+    }
+    let result = glib::MainContext::default().block_on(async {
+        let file = match mode.as_str() {
+            "save" => {
+                dialog.set_initial_name(Some(BACKUP_NAME));
+                dialog.save_future(Window::NONE).await
+            }
+            "folder" => dialog.select_folder_future(Window::NONE).await,
+            "multiple" => return dialog.open_multiple_future(Window::NONE).await
+                .map(|files| files.iter::<gio::File>().flatten().collect()),
+            "open" => dialog.open_future(Window::NONE).await,
+            _ => return Err(glib::Error::new(gio::IOErrorEnum::InvalidArgument, "Invalid action")),
+        };
+        file.map(|file| vec![file])
+    });
+    match result {
+        Ok(files) => {
+            for file in files {
+                println!("{}", file.uri());
+            }
+        }
+        Err(e) if e.matches(gtk4::DialogError::Dismissed) || e.matches(gtk4::DialogError::Cancelled) => {}
+        Err(_) => return Some(glib::ExitCode::FAILURE),
+    }
+    Some(glib::ExitCode::SUCCESS)
+}
+
+// The portal rejects non-dumpable clients on some desktops. Launch a fresh
+// process with only the dialog options and read back one escaped URI per line.
+async fn portal_files(
+    parent: &gtk4::Window,
+    title: &str,
+    action: gtk4::FileChooserAction,
+    multiple: bool,
+    filters: &[gtk4::FileFilter],
+) -> Option<Vec<gtk4::gio::File>> {
+    use gtk4::{gio, FileChooserAction};
+    let mode = match action {
+        FileChooserAction::Save => "save",
+        FileChooserAction::SelectFolder => "folder",
+        _ if multiple => "multiple",
+        _ => "open",
+    };
+    let exe = std::env::current_exe().ok()?;
+    let encoded: Vec<_> = filters.iter().map(|f| f.to_gvariant().print(true)).collect();
+    let mut args = vec![exe.as_os_str(), PICKER_ARG.as_ref(), mode.as_ref(), title.as_ref()];
+    args.extend(encoded.iter().map(|v| std::ffi::OsStr::new(v.as_str())));
+    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_PIPE);
+    launcher.setenv("GDK_DEBUG", "portals", true);
+    let child = launcher.spawn(&args).ok()?;
+    let cancel = child.clone();
+    let handler = parent.connect_unmap(move |_| cancel.force_exit());
+    let sensitive = parent.is_sensitive();
+    parent.set_sensitive(false);
+    let response = child.communicate_future(None).await;
+    parent.disconnect(handler);
+    parent.set_sensitive(sensitive);
+    if !parent.is_mapped() {
+        return Some(Vec::new());
+    }
+    let output = response.ok()?.0?;
+    if !child.is_successful() {
+        return None;
+    }
+    Some(std::str::from_utf8(&output).ok()?.lines().map(gio::File::for_uri).collect())
+}
+
+#[allow(deprecated)]
+pub async fn choose_files(
+    parent: &gtk4::Window,
+    title: &str,
+    action: gtk4::FileChooserAction,
+    multiple: bool,
+    filters: &[gtk4::FileFilter],
+) -> Vec<gtk4::gio::File> {
+    use gtk4::{FileChooserAction, ResponseType};
+    if let Some(files) = portal_files(parent, title, action, multiple, filters).await {
+        return files;
+    }
+    // A missing or unavailable portal must not prevent a backup or restore.
+    let accept = match action {
+        FileChooserAction::Save => "_Save",
+        FileChooserAction::SelectFolder => "_Select",
+        _ => "_Open",
+    };
+    let chooser = gtk4::FileChooserDialog::new(
+        Some(title),
+        Some(parent),
+        action,
+        &[("_Cancel", ResponseType::Cancel), (accept, ResponseType::Accept)],
+    );
+    chooser.set_modal(true);
+    chooser.set_destroy_with_parent(true);
+    chooser.set_default_response(ResponseType::Accept);
+    if action == FileChooserAction::Open {
+        chooser.set_select_multiple(multiple);
+    }
+    if action != FileChooserAction::SelectFolder {
+        if let Some(folder) = default_downloads_folder() {
+            let _ = chooser.set_current_folder(Some(&folder));
+        }
+    }
+    if action == FileChooserAction::Save {
+        chooser.set_current_name(BACKUP_NAME);
+    }
+    for filter in filters {
+        chooser.add_filter(filter);
+    }
+    let mut files = Vec::new();
+    if chooser.run_future().await == ResponseType::Accept {
+        files.extend(chooser.files().iter::<gtk4::gio::File>().flatten());
+    }
+    chooser.destroy();
+    files
+}
+
 pub fn default_downloads_folder() -> Option<gtk4::gio::File> {
     dirs::download_dir()
         .or_else(dirs::home_dir)
@@ -210,6 +370,16 @@ pub fn style_password_entry(entry: &gtk4::PasswordEntry) {
                     }
                 });
             } else {
+                let update_icon = |image: &gtk4::Image| {
+                    let resource = match image.icon_name().as_deref() {
+                        Some("view-reveal-symbolic") => "/io/github/x0arch/AuthGtk/eye.svg",
+                        Some("view-conceal-symbolic") => "/io/github/x0arch/AuthGtk/eye-slash.svg",
+                        _ => return,
+                    };
+                    image.set_resource(Some(resource));
+                };
+                update_icon(&image);
+                image.connect_icon_name_notify(update_icon);
                 image.add_css_class("password-peek-icon");
                 image.set_cursor_from_name(Some("pointer"));
             }

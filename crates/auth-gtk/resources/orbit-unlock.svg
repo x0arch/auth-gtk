@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="80 80 352 352" fill="none">
+  <!-- Monochrome ring and keyhole from resources/app-icon.svg. -->
+  <circle cx="256" cy="256" r="148" stroke="#aaa" stroke-opacity=".38" stroke-width="54"/>
+  <path d="M256 108A148 148 0 1 1 108 256" stroke="#aaa" stroke-width="54" stroke-linecap="round"/>
+  <g fill="#c0c0c0">
+    <circle cx="256" cy="236" r="29"/>
+    <path d="M240 250H272L280 310C280.6 314.4 277.2 318 272.8 318H239.2C234.8 318 231.4 314.4 232 310L240 250Z"/>
+  </g>
+</svg>

@@ -118,6 +118,102 @@ impl ClipboardGuard {
     }
 }
 
+// AdwDialogHost consumes close-request before ordinary window signal handlers.
+// Observe only the main window's WM request. Escape and sheet buttons never
+// emit this signal, and file chooser windows must keep their usual behavior.
+fn close_with_dialogs() {
+    use glib::{gobject_ffi as ffi, translate::IntoGlib};
+    unsafe extern "C" fn on_close(
+        _: *mut ffi::GSignalInvocationHint,
+        _: u32,
+        args: *const ffi::GValue,
+        _: glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean {
+        // The first GValue in an emission is always the emitting instance.
+        let instance = unsafe { &*args.cast::<glib::Value>() };
+        if let Ok(window) = instance.get::<adw::ApplicationWindow>()
+            && window.has_css_class("main-app-window")
+            && window.visible_dialog().is_some()
+        {
+            glib::idle_add_local_once(move || window.destroy());
+        }
+        glib::ffi::GTRUE
+    }
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| unsafe {
+        let signal = ffi::g_signal_lookup(c"close-request".as_ptr(), gtk4::Window::static_type().into_glib());
+        ffi::g_signal_add_emission_hook(signal, 0, Some(on_close), std::ptr::null_mut(), None);
+    });
+}
+
+// Compile the GL pipelines for a moving card and a translucent sheet once.
+// On a cold NVIDIA context the first animated frame otherwise stalls for
+// hundreds of milliseconds. Only synthetic content goes into this tiny texture.
+fn prepare_renderer(window: &adw::ApplicationWindow) {
+    use gtk4::{
+        gdk,
+        graphene::{Point, Rect},
+        gsk,
+    };
+    let Some(renderer) = window.renderer() else {
+        return;
+    };
+    if renderer.is::<gsk::CairoRenderer>() {
+        return;
+    }
+    // A fractional offset keeps the rectangular clip from becoming a scissor.
+    let clip = Rect::new(0.25, 0.25, 48., 48.);
+    let rect = Rect::new(-4., -4., 42., 42.);
+    let shape = gsk::RoundedRect::from_rect(rect, 10.);
+    let snapshot = gtk4::Snapshot::new();
+    let color = gdk::RGBA::new(0.3, 0.3, 0.3, 0.7);
+    let tex = gdk::Texture::from_resource("/io/github/x0arch/AuthGtk/cog.svg");
+    let layout = window.create_pango_layout(Some("Next"));
+    snapshot.append_color(&gdk::RGBA::WHITE, &rect);
+    snapshot.push_opacity(0.5);
+    snapshot.append_color(&color, &rect);
+    snapshot.append_texture(&tex, &rect);
+    snapshot.pop();
+    for rounded in [true, false] {
+        snapshot.save();
+        if rounded {
+            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(clip, 12.));
+        } else {
+            snapshot.push_clip(&clip);
+        }
+        snapshot.append_color(&color, &rect);
+        snapshot.save();
+        snapshot.translate(&Point::new(-4., -4.));
+        snapshot.append_layout(&layout, &color);
+        snapshot.restore();
+        snapshot.append_outset_shadow(&shape, &color, 0., 4., 0., 6.);
+        snapshot.push_rounded_clip(&shape);
+        snapshot.append_color(&color, &rect);
+        snapshot.pop();
+        snapshot.append_border(&shape, &[1.; 4], &[color; 4]);
+        if !rounded {
+            snapshot.append_linear_gradient(
+                &rect,
+                &Point::new(0., 0.),
+                &Point::new(0., 40.),
+                &[
+                    gsk::ColorStop::new(0., color),
+                    gsk::ColorStop::new(1., gdk::RGBA::WHITE),
+                ],
+            );
+        }
+        snapshot.append_texture(&tex, &rect);
+        // The timer ring contributes a Cairo texture.
+        let _ = snapshot.append_cairo(&rect).paint();
+        snapshot.pop();
+        snapshot.restore();
+        snapshot.translate(&Point::new(52., 0.));
+    }
+    if let Some(node) = snapshot.to_node() {
+        let _ = renderer.render_texture(&node, Some(&Rect::new(-10., -10., 120., 68.)));
+    }
+}
+
 impl MainWindow {
     pub fn new(app: &adw::Application, db: Database, storage_key: Zeroizing<Vec<u8>>) -> Self {
         Self::with_keyring(app, db, storage_key, auth_core::KeyringAdapter::default())
@@ -131,7 +227,7 @@ impl MainWindow {
     ) -> Self {
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("AuthGTK")
+            .title("Orbit")
             .default_width(1080)
             .default_height(720)
             .build();
@@ -147,13 +243,19 @@ impl MainWindow {
         keyring: auth_core::KeyringAdapter,
     ) -> Self {
         let window = window.clone();
+        close_with_dialogs();
+        if window.is_realized() {
+            prepare_renderer(&window);
+        } else {
+            window.connect_realize(prepare_renderer);
+        }
         window.add_css_class("main-app-window");
 
         let toast_overlay = adw::ToastOverlay::new();
         // Reuse one toast across all cards so copying updates the visible message
         // and restarts its timeout instead of queuing stale confirmations.
         let copy_toast = adw::Toast::builder()
-            .title("Code copied")
+            .title("One-time code copied")
             .priority(adw::ToastPriority::High)
             .build();
         let toolbar_view = adw::ToolbarView::new();
@@ -173,7 +275,7 @@ impl MainWindow {
         flow_box.set_valign(Align::Start);
         flow_box.set_selection_mode(SelectionMode::None);
         flow_box.set_homogeneous(true);
-        flow_box.set_row_spacing(12);
+        flow_box.set_row_spacing(9);
         flow_box.set_column_spacing(12);
         flow_box.set_max_children_per_line(1);
         flow_box.set_min_children_per_line(1);
@@ -236,7 +338,15 @@ impl MainWindow {
             let meta_db = db.clone();
             let meta_key = active_key.clone();
             let meta_rows = Rc::downgrade(&rows);
-            sync.on_metadata_change(move || {
+            let status_rows = Rc::downgrade(&rows);
+            sync.on_status_change(move |status| {
+                if let Some(rows) = status_rows.upgrade() {
+                    for row in rows.borrow().iter() {
+                        row.update_sync_indicator(status.enabled());
+                    }
+                }
+            });
+            sync.on_metadata_change(move |status| {
                 let Some(key) = meta_key.borrow().clone() else {
                     return;
                 };
@@ -249,6 +359,8 @@ impl MainWindow {
                         let mut current = row.item.borrow_mut();
                         current.sync_metadata = fresh.sync_metadata;
                         current.local_modify_time = fresh.local_modify_time;
+                        drop(current);
+                        row.update_sync_indicator(status.enabled());
                     }
                 }
             });
@@ -289,7 +401,7 @@ impl MainWindow {
         let import_key = active_key.clone();
         let import_sync = sync.clone();
         let import_error = empty_state.error.clone();
-        empty_state.import.connect_clicked(move |_| {
+        empty_state.import.connect_clicked(move |button| {
             let Some(window) = import_window.upgrade() else {
                 return;
             };
@@ -298,7 +410,7 @@ impl MainWindow {
             };
             let updated_window = window.downgrade();
             let sync_after_import = import_sync.clone();
-            PreferencesDialog::import_file(
+            let menu = crate::import_dialog::menu(
                 &window,
                 import_db.clone(),
                 key,
@@ -314,6 +426,11 @@ impl MainWindow {
                 }),
                 &import_error,
             );
+            menu.set_halign(Align::Center);
+            menu.set_position(gtk4::PositionType::Top);
+            menu.set_parent(button);
+            menu.connect_closed(|menu| menu.unparent());
+            menu.popup();
         });
 
         let reload = gio::SimpleAction::new("reload-items", None);
@@ -343,7 +460,7 @@ impl MainWindow {
         // Load persisted items from SQLite
         win.load_items();
 
-        add_btn.grab_focus();
+        search_entry.grab_focus();
         let update_columns = {
             let grid_resize = flow_box.clone();
             let last_columns = Cell::new(0u32);
@@ -430,20 +547,23 @@ impl MainWindow {
         let filter_query = search_query.clone();
         flow_box.set_filter_func(move |child| {
             let query = filter_query.borrow();
-            if query.is_empty() {
-                return true;
-            }
             child
                 .child()
                 .and_downcast::<crate::animated_card::AnimatedCard>()
-                .is_none_or(|card| card.matches_normalized_query(&query))
+                .is_none_or(|card| card.filter_and_highlight(&query))
         });
 
         let flow_ref_filter = flow_box.clone();
         let empty_search_window = window.downgrade();
+        let search_drag = drag.clone();
         let changed_query = search_query;
         search_entry.connect_changed(move |entry| {
-            *changed_query.borrow_mut() = entry.text().trim().to_lowercase();
+            let query = entry.text().trim().to_lowercase();
+            if *changed_query.borrow() == query {
+                return;
+            }
+            search_drag.cancel();
+            *changed_query.borrow_mut() = query;
             flow_ref_filter.invalidate_filter();
             if let Some(window) = empty_search_window.upgrade() {
                 let _ = gtk4::prelude::WidgetExt::activate_action(
@@ -507,6 +627,7 @@ impl MainWindow {
                     }
 
                     let row = ItemRow::new(item);
+                    row.update_sync_indicator(sync_inner.status.borrow().enabled());
                     Self::apply_row_appearance(&row, appearance_inner);
                     Self::attach_row_events(
                         &row,
@@ -786,28 +907,17 @@ impl MainWindow {
         rows: &Rc<RefCell<Vec<ItemRow>>>,
         clipboard_guard: &Rc<ClipboardGuard>,
     ) {
-        // Primary click: copy current code to clipboard
+        // Keep Next inside the card so dragging can start anywhere.
         let gesture = gtk4::GestureClick::new();
         gesture.set_button(gtk4::gdk::BUTTON_PRIMARY);
         let copy_rows = Rc::downgrade(rows);
         let copy_id = row.item.borrow().id().to_owned();
-        let next_button = row.next_button.downgrade();
-        let container = row.container.downgrade();
         let toast_clone = toast.clone();
         let current_copy_toast = copy_toast.clone();
         let current_clipboard = clipboard_guard.clone();
 
-        gesture.connect_released(move |_g, n_press, x, y| {
+        gesture.connect_released(move |_, n_press, x, y| {
             if n_press == 1 {
-                if let (Some(button), Some(container)) =
-                    (next_button.upgrade(), container.upgrade())
-                {
-                    if button.compute_bounds(&container).is_some_and(|bounds| {
-                        bounds.contains_point(&gtk4::graphene::Point::new(x as f32, y as f32))
-                    }) {
-                        return;
-                    }
-                }
                 let Some(rows) = copy_rows.upgrade() else {
                     return;
                 };
@@ -822,48 +932,25 @@ impl MainWindow {
                 ) {
                     return;
                 }
-                let code = row.raw_code.borrow().clone();
+                let next = row.next_box.compute_bounds(&row.container).is_some_and(|bounds| {
+                    bounds.contains_point(&gtk4::graphene::Point::new(x as f32, y as f32))
+                });
+                let (code, message) = if next {
+                    (row.raw_next_code.borrow(), "Next code copied")
+                } else {
+                    (row.raw_code.borrow(), "One-time code copied")
+                };
                 if code.is_empty() {
                     return;
                 }
                 if let Some(display) = Display::default() {
                     current_clipboard.copy_code(&display, &code);
-                    current_copy_toast.set_title("Code copied (auto-clears in 30s)");
+                    current_copy_toast.set_title(message);
                     toast_clone.add_toast(current_copy_toast.clone());
                 }
             }
         });
         row.container.add_controller(gesture);
-        let copy_rows = Rc::downgrade(rows);
-        let copy_id = row.item.borrow().id().to_owned();
-        let toast_clone = toast.clone();
-        let next_copy_toast = copy_toast.clone();
-        let next_clipboard = clipboard_guard.clone();
-        row.next_button.connect_clicked(move |_| {
-            let Some(rows) = copy_rows.upgrade() else {
-                return;
-            };
-            let rows = rows.borrow();
-            let Some(row) = rows.iter().find(|row| row.item.borrow().id() == copy_id) else {
-                return;
-            };
-            if !row.refresh_at(
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default(),
-            ) {
-                return;
-            }
-            let code = row.raw_next_code.borrow().clone();
-            if code.is_empty() {
-                return;
-            }
-            if let Some(display) = Display::default() {
-                next_clipboard.copy_code(&display, &code);
-                next_copy_toast.set_title("Next code copied (auto-clears in 30s)");
-                toast_clone.add_toast(next_copy_toast.clone());
-            }
-        });
 
         // Secondary click: Edit / Delete context menu
         let gesture_menu = gtk4::GestureClick::new();
@@ -893,15 +980,13 @@ impl MainWindow {
                 let popover = gtk4::Popover::new();
                 popover.set_parent(&row_ref.container);
                 popover.set_has_arrow(false);
+                popover.set_halign(Align::Start);
+                popover.set_position(gtk4::PositionType::Bottom);
                 popover.add_css_class("proton-context-menu");
                 popover.connect_closed(|p| p.unparent());
                 popover.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
 
                 let menu_box = Box::new(Orientation::Vertical, 0);
-                menu_box.set_margin_start(4);
-                menu_box.set_margin_end(4);
-                menu_box.set_margin_top(4);
-                menu_box.set_margin_bottom(4);
 
                 let edit_btn = Button::builder()
                     .label("Edit")
@@ -915,7 +1000,6 @@ impl MainWindow {
                 let delete_btn = Button::builder()
                     .label("Delete")
                     .has_frame(false)
-                    .css_classes(["destructive-action"])
                     .halign(Align::Fill)
                     .build();
                 if let Some(label) = delete_btn.child().and_downcast::<gtk4::Label>() {
@@ -974,6 +1058,7 @@ impl MainWindow {
                             }
                             *r_inner.item.borrow_mut() = updated;
                             r_inner.refresh_labels();
+                            r_inner.update_sync_indicator(sync_inner.status.borrow().enabled());
                             if let Some(child) = r_inner.container.parent() {
                                 if let Some(flow) = child.parent().and_downcast::<FlowBox>() {
                                     flow.invalidate_filter();
@@ -1028,6 +1113,9 @@ impl MainWindow {
                     header.set_margin_end(24);
                     header.set_margin_top(24);
                     header.set_margin_bottom(12);
+                    if let Some(title) = header.first_child() {
+                        title.set_margin_top(0);
+                    }
                     if let Some(close) = header.last_child() {
                         header.remove(&close);
                     }
@@ -1146,6 +1234,7 @@ impl MainWindow {
                         .unwrap_or(true)
                 }) {
                     let row = ItemRow::new(item);
+                    row.update_sync_indicator(self.sync.status.borrow().enabled());
                     Self::apply_row_appearance(&row, appearance);
                     Self::attach_row_events(
                         &row,

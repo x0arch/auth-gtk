@@ -1,163 +1,153 @@
-# AuthGTK
+# Orbit
 
-<p align="left">
-  <img src="resources/app-icon.png" width="72" height="72" alt="AuthGTK icon">
-</p>
-
-Find a two-factor code by typing an account name, copy it and return to your login. AuthGTK runs locally on Linux with optional Proton Authenticator sync.
+A native Linux authenticator built with Rust, GTK4 and Libadwaita. Generate TOTP and Steam Guard codes offline, or enable sync with Proton Authenticator.
 
 > [!WARNING]
-> **Unofficial client, not affiliated with Proton AG.** To sync, it identifies itself to Proton's servers as the official app, which Proton may restrict or block. Use at your own risk and keep a backup of your codes.
-> - Cloud sync talks to Proton's undocumented/private API endpoints (`authenticator-api.proton.me`); upstream API changes can break sync without notice.
-> - This codebase has **not** undergone an independent third-party security audit. Review the source code yourself before storing sensitive 2FA secrets.
+> Orbit is an unofficial client with no affiliation to Proton AG. It uses Proton’s private API and identifies itself as the official Linux client. Proton may restrict access or change the API. Orbit has not undergone an independent security audit. Keep a separate backup and [test a restore](#backups-and-recovery) before relying on it.
 
-## Try a restore before relying on backups
-
-1. In a disposable Linux user account, stay signed out of Proton. Add one dummy entry with a unique label and test data unrelated to any real account.
-2. Open **Settings** (`Ctrl+,`) → **Manage your data** → **Export**. Choose a test password, confirm it with **Use this password**, and save the encrypted JSON.
-3. In a separate empty test profile, open **Settings** → **Manage your data** → **Import** → **Proton Authenticator**. Select the JSON and enter the export password.
-4. Confirm the label appears exactly once and the two test entries show the same code during the same time interval. Keep your original vault intact throughout the check.
-
-To check the file format with synthetic data alone, run the following from the repository root. This test checks a successful round trip and rejection of missing and incorrect passwords.
-
-```bash
-cargo test --locked -p auth-core backup::tests::test_official_encrypted_export_import_roundtrip
-```
-
-## Screenshots
-
-| Main window | Settings |
+| Account grid | Settings |
 |---|---|
-| ![Main window](docs/screenshots/main.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Orbit account cards with current and upcoming codes](docs/screenshots/main.png) | ![Orbit settings for sync, backups and appearance](docs/screenshots/settings.png) |
 
-## Architecture and Footprint
+- Type to find an account. Click a card to copy the current code or **Next** to copy the upcoming one. Orbit clears the clipboard after 30 seconds if it still contains the copied code.
+- Drag cards to reorder them. Right-click a card to edit or delete it.
+- Choose a light, dark or automatic theme. Hide codes, change the digit style or turn off animations.
+- Use the desktop keyring or set an app password. Orbit encrypts account data before writing it to SQLite.
 
-The official Linux desktop version of Proton Authenticator (in [`ProtonMail/WebClients`](https://github.com/ProtonMail/WebClients)) wraps a React/TypeScript frontend in Tauri and WebKitGTK. AuthGTK replaces the persistent WebView UI with native GTK4 and Libadwaita widgets while keeping compatibility with Proton's sync protocol and JSON backup formats.
+## Install
 
-| Component | Official Proton Authenticator (Linux) | AuthGTK (`proton-authenticator-rs`) |
-|---|---|---|
-| UI layer | Tauri + React/TypeScript + WebKitGTK | Native Rust + GTK4 + Libadwaita (`GSK_RENDERER=cairo`) |
-| WebView usage | Hosts the main UI | Used only in an ephemeral Python/WebKitGTK window during Proton sign-in, then closed |
-| Local database | App-managed storage | Local SQLite encrypted with `AES-256-GCM` |
-| Key protection | System storage / app lock | Linux Secret Service keyring or `Argon2id` password lock (`zeroize` on drop) |
-| TOTP/crypto core | Shared `proton-authenticator` Rust crates | Vendored upstream `proton-authenticator` / `proton-pass-totp` crates + `auth-core` / `auth-sync` |
-| Font & countdown | Web fonts + DOM/CSS | Embedded `InterVariable.ttf` (decompressed for Pango) + Cairo `TimerRing` |
+### Arch Linux
 
-### Measured Release Footprint
-
-Measured on the stripped LTO release build (`cargo build --locked --release`) on x86_64 Linux running on headless Weston/Pixman (`GSK_RENDERER=cairo`) via `/proc/<pid>/smaps_rollup`:
-
-- **Release binary size (`target/release/proton-authenticator`):** `11.25 MiB` (`11,794,392` bytes), including embedded `InterVariable.ttf`, SVG/PNG assets, and bundled SQLite.
-- **Actual `proton-authenticator` binary (unlock window, isolated temp database):** `29.6 MiB PSS`, `16.5 MiB Private_Dirty`, `70.1 MiB RSS`.
-- **3-card grid view (`visual_check`, 1080x720 window with 3 cards and loaded icons):** `49.2 MiB PSS`, `32.7 MiB Private_Dirty`, `99.4 MiB RSS`.
-
-The official Tauri client was not installed or benchmarked on the same machine, so no official memory numbers are claimed here.
-
-## Features and Differences
-
-### Implemented
-
-- **Proton E2EE Sync:** SRP verification, PGP/AES key hierarchy, and incremental/full entry sync (`authenticator/v1/entry`) compatible with official clients. Sync runs on startup, window focus, item changes, and `Ctrl+R`.
-- **TOTP and Steam Guard:** `SHA1`, `SHA256`, `SHA512`; `6`, `7`, or `8` digits; `30s`, `60s`, or custom periods; deterministic Unix-epoch `CodeClock` that recovers from sleep/resume or clock jumps and re-checks the current interval on copy.
-- **Card Grid:** Current and `Next` code preview on every card (click card to copy current code, click `Next` to copy the upcoming code with automatic clipboard clearing after 30 seconds), right-click `Edit`/`Delete`, type-to-search (`Ctrl+F`), and drag-and-drop reordering across 1 to 5 responsive columns.
-- **Security and Backups:** Secret Service keyring mode or `Argon2id` app password lock; pressing `Ctrl+L` performs a full vault lock (zeroizing encryption keys, scrubbing cached card secrets/rows, halting background sync and backups, and clearing any copied code still in the clipboard). Local processes disable Linux core dumps (`PR_SET_DUMPABLE = 0`), enforce `0700`/`0600` directory/database permissions, and write automatic encrypted daily backups atomically (retaining the last 5 snapshots).
-- **Import and Export:** Import support for 10 providers (*2FAS, Aegis, Authy, Bitwarden, Ente, Google Authenticator QR images via `rxing`, LastPass, Microsoft Authenticator, Proton Authenticator, Proton Pass*) and plain/encrypted JSON export compatible with Proton Authenticator.
-- **Appearance:** `Hide codes`, `Digit style` (`Plain` / `Boxed`), and `Animate code change`.
-
-### Differences from the Official App
-
-- **Dark theme only:** Uses a fixed dark palette (`#1c1b22` / `#24222e`); light mode is not implemented.
-- **No biometric unlock:** No `fprintd` or Polkit fingerprint prompt; unlock uses the system keyring or an `Argon2id` password.
-- **QR import from image files:** Google Authenticator QR images (`png`/`jpg`) are decoded cleanly with `rxing` without spawning external screenshot tools.
-- **No system tray icon:** The window closes normally without minimizing to a tray.
-- **Streamlined Settings:** Omits official *Discover Proton apps*, diagnostic log viewers, and *About* subpages.
-
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl+F` (or start typing) | Focus search and filter entries |
-| `Ctrl+R` | Sync entries with Proton Account |
-| `Ctrl+,` | Open Settings |
-| `Ctrl+L` | Lock vault, zeroize in-memory keys & cached entries, and stop background sync (when App password is enabled) |
-
-## Building and Installation
-
-### Dependencies
-
-- **Arch Linux:** `sudo pacman -S --needed rust pkgconf gtk4 libadwaita fontconfig python-gobject webkitgtk-6.0`
-- **Debian / Ubuntu (Debian testing / Ubuntu 25.04+):** `sudo apt install cargo rustc pkg-config libgtk-4-dev libadwaita-1-dev libfontconfig1-dev python3-gi gir1.2-webkit-6.0`
-- **Fedora:** `sudo dnf install cargo rust pkgconf-pkg-config gtk4-devel libadwaita-devel fontconfig-devel python3-gobject webkitgtk6.0`
-- **Runtime:** GTK4 (`>= 4.16`), Libadwaita (`>= 1.6`), Fontconfig, a Secret Service keyring daemon (`gnome-keyring` or `keepassxc`), and `python-gobject` + `webkitgtk-6.0` (only when interactive Proton sign-in is used via `crates/auth-gtk/resources/login.py`).
-
-### Build and Install from Source
-
-```sh
-cargo build --locked --release -p auth-gtk --bin proton-authenticator
-./target/release/proton-authenticator
-
-# Or install binary, .desktop entry, and icon to ~/.local (or PREFIX=/usr/local):
-make install
-```
-
-### Arch Linux Package (`makepkg`)
+From the repository root, build and install the package with `makepkg`. Install `base-devel` first if needed.
 
 ```sh
 cd packaging/arch
 makepkg -si
 ```
 
-This installs `/usr/bin/proton-authenticator-rs`, `io.github.x0arch.AuthGtk.desktop`, and the application icon (`io.github.x0arch.AuthGtk.png`). Because AuthGTK uses its own application ID (`io.github.x0arch.AuthGtk`), it does not conflict with official `proton-authenticator` packages.
+Launch **Orbit** from the application menu or run `proton-authenticator-rs`. For the first launch, unlock a Secret Service keyring such as GNOME Keyring or KeePassXC with Secret Service integration enabled.
 
-### Data Storage
+### Build from source
 
-The encrypted SQLite database is stored at:
+Use a recent stable Rust toolchain with Cargo, a C compiler, `pkg-config`, `glib-compile-resources` and development files for GTK 4.16+, Libadwaita 1.6+, Fontconfig and D-Bus. Interactive Proton sign-in also uses Python 3, PyGObject and WebKitGTK 6.0.
 
-```text
-$XDG_DATA_HOME/proton-authenticator/authenticator.db
-# Default: ~/.local/share/proton-authenticator/authenticator.db
+<details>
+<summary>Development packages by distribution</summary>
+
+Use a distribution release that provides the library versions above.
+
+```sh
+# Arch Linux
+sudo pacman -S --needed base-devel rust pkgconf gtk4 libadwaita fontconfig dbus python-gobject webkitgtk-6.0
+
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config libglib2.0-dev-bin libgtk-4-dev libadwaita-1-dev libfontconfig1-dev libdbus-1-dev python3-gi gir1.2-webkit-6.0
+
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config glib2-devel gtk4-devel libadwaita-devel fontconfig-devel dbus-devel python3-gobject webkitgtk6.0
 ```
 
-## Workspace Structure
+</details>
 
-- `crates/auth-core` — Encrypted SQLite vault (`AES-256-GCM`), `Argon2id` app lock, Secret Service keyring adapter, `CodeClock`, daily encrypted backups, and 10-provider import/export manager.
-- `crates/auth-sync` — Proton API HTTP client (`rustls`), SRP-4 authentication, key verification, and bi-directional encrypted sync engine.
-- `crates/auth-gtk` — GTK4/Libadwaita UI, Cairo `TimerRing` widgets, drag-and-drop grid, embedded `InterVariable.ttf` font loader, and the `visual_check` UI harness.
-- `vendor/` — Vendored GPL-3.0 Proton Rust crates (`proton-authenticator`, `proton-pass-totp`, `proton-pass-derive`) for reproducible `--locked` builds.
+To run from the repository root without installing anything system-wide, use
 
-## Testing
+```sh
+cargo run --locked --release -p auth-gtk --bin proton-authenticator
+```
 
-### Unit Tests
+To install the binary, desktop entry and icon under `~/.local`, run `make install`. Remove them with `make uninstall`.
+
+## Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+F` | Search accounts |
+| `Ctrl+R` | Sync with Proton |
+| `Ctrl+,` | Open Settings |
+| `Esc` | Dismiss Settings |
+| `Ctrl+L` | Lock the vault when an app password is enabled |
+
+Your window manager’s close shortcut closes Orbit even with Settings open. Orbit has no tray icon or biometric unlock.
+
+## Backups and recovery
+
+Open **Settings → Manage your data** to import or export accounts. Orbit requests the desktop file chooser for files and backup folders, with a built-in GTK4 dialog available if the request fails.
+
+- **Import** from 2FAS, Aegis, Bitwarden, Ente, LastPass, Proton Authenticator or Proton Pass. For Google Authenticator, select a PNG or JPEG containing the export QR code.
+- **Export** an encrypted JSON backup with a password. An unencrypted export contains account secrets. Anyone with the file can generate your codes.
+- **Automatic backups** keep the five most recent daily backups when enabled.
+
+<details>
+<summary>Test an encrypted backup with a disposable account</summary>
+
+1. In a separate Linux user profile, stay signed out of Proton and create a dummy entry with a unique label and synthetic data.
+2. Select **Export**, choose a test password, confirm with **Use this password** and save the JSON.
+3. In a second empty profile, select **Import → Proton Authenticator**, choose the JSON and enter the export password.
+4. Check that the label appears once and that both profiles show the same code during the same time interval. Keep your original vault intact.
+
+</details>
+
+Orbit stores local data in `$XDG_DATA_HOME/proton-authenticator/authenticator.db`, which defaults to `~/.local/share/proton-authenticator/authenticator.db`.
+
+## Performance on Linux
+
+Both clients displayed the same 23 synthetic accounts in three columns on a 165 Hz Wayland desktop. These numbers describe one machine and the versions shown.
+
+| Measurement | [Proton Authenticator](https://proton.me/support/set-up-proton-authenticator-linux) 1.1.6 | Orbit 2.3.5-17 |
+|---|---:|---:|
+| Frames submitted per second during drag, median | 59.1 | 144.2 |
+| Frame interval during drag, 95th percentile | 17.8 ms | 12.0 ms |
+| Longest frame interval during drag | 76.5 ms | 17.1 ms |
+| Estimated anonymous and shared resident memory | 425 MiB | 94 MiB |
+| Executable size | 36.1 MiB | 16.6 MiB |
+
+<details>
+<summary>Method, individual runs and Settings results</summary>
+
+**Setup** — Arch Linux, Hyprland, 2560 × 1440 at 165 Hz, Intel Core i5-11400F and NVIDIA GeForce RTX 3050. Each app ran separately in dark mode with an isolated profile and a 1269 × 1372 window. The official executable came from the Linux DEB. Orbit used the Arch package with `GSK_RENDERER=gl`. Orbit defaults to Cairo when the desktop leaves `GSK_RENDERER` unset.
+
+| Three runs per client | Proton Authenticator | Orbit |
+|---|---:|---:|
+| Drag FPS | 57.7 / 59.1 / 59.1 | 130.7 / 148.8 / 144.2 |
+| Longest gap in the 500 ms after clicking Settings | 49.5 / 53.6 / 51.4 ms | 25.1 / 49.3 / 117.2 ms |
+
+Each drag used the same 430 pointer moves over 2.15 seconds. The counter tracked main-window Wayland commits with newly attached buffers. The compositor may display fewer frames. The table reports the median of three per-run 95th percentiles and the longest gap across all runs. The Settings sample can include idle time after the animation ends, so the 117.2 ms gap alone does not measure opening time.
+
+The memory estimate sums `RssAnon` and `RssShmem` from `/proc/<pid>/status` across each process tree about six seconds after launch, including WebKit helpers. It excludes file-backed pages and may count shared pages more than once. Executable sizes exclude system libraries.
+
+</details>
+
+## Development
+
+The workspace contains [vault and backup logic](crates/auth-core), [Proton sync](crates/auth-sync), the [GTK interface](crates/auth-gtk) and [vendored Proton crates](vendor).
 
 ```sh
 cargo test --locked -p auth-core -p auth-sync
+cargo check --locked -p auth-gtk --bins
 ```
 
-### Headless GTK4 UI Harness (`weston`)
+<details>
+<summary>Run the GTK checks with headless Weston</summary>
 
-`visual_check` runs against an in-memory database with `NON_UNIQUE` application flags so it does not touch your local database or desktop windows:
+Start Weston in one terminal.
 
 ```sh
 weston --backend=headless --renderer=pixman --no-config \
   --socket=wayland-authgtk-check --idle-time=0 --width=1600 --height=1200
 ```
 
-In another terminal:
+In a second terminal, run the checks from the repository root. They use an in-memory database.
 
 ```sh
 cargo build --locked -p auth-gtk --bin visual_check
-WAYLAND_DISPLAY=wayland-authgtk-check GDK_BACKEND=wayland \
-  PROTON_CHECK_COMPONENTS_ONLY=1 ./target/debug/visual_check
-WAYLAND_DISPLAY=wayland-authgtk-check GDK_BACKEND=wayland \
-  PROTON_CHECK_TAG=verify ./target/debug/visual_check
-WAYLAND_DISPLAY=wayland-authgtk-check GDK_BACKEND=wayland \
-  PROTON_CHECK_STYLE_STATES=1 ./target/debug/visual_check
+export WAYLAND_DISPLAY=wayland-authgtk-check GDK_BACKEND=wayland
+PROTON_CHECK_COMPONENTS_ONLY=1 ./target/debug/visual_check
+PROTON_CHECK_TAG=verify ./target/debug/visual_check
+PROTON_CHECK_STYLE_STATES=1 ./target/debug/visual_check
 ```
 
-## License and Third-Party Assets
+</details>
 
-- **Application source code:** Licensed under `GPL-3.0-only` ([`LICENSE`](LICENSE)).
-- **Vendored crates (`vendor/`):** Upstream Proton AG Rust crates (`proton-authenticator`, `proton-pass-totp`, `proton-pass-derive`) under `GPL-3.0`.
-- **Font:** `InterVariable.ttf` is licensed under the SIL Open Font License 1.1 (see `crates/auth-gtk/resources/fonts/Inter-LICENSE.txt`).
-- **Service icons (`crates/auth-gtk/resources/icons/`):** Third-party product logos and trademarks remain the property of their respective owners and are included solely for local entry identification.
-- **App icon (`resources/app-icon.svg`, `resources/app-icon.png`):** Original artwork created for AuthGTK.
+## License and credits
+
+Orbit and the vendored Proton Rust crates use the [GNU GPL v3](LICENSE). [Inter](crates/auth-gtk/resources/fonts/Inter-LICENSE.txt) uses the SIL Open Font License 1.1. Service logos belong to their respective owners and identify accounts locally. Orbit’s application icon is original artwork.

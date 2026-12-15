@@ -33,10 +33,6 @@ mod imp {
             let rect = gtk4::graphene::Rect::new(0., 0., obj.width() as f32, obj.height() as f32);
             snapshot.push_rounded_clip(&gtk4::gsk::RoundedRect::from_rect(rect, 8.));
             if obj.has_css_class("item-logo-fallback") {
-                snapshot.append_color(
-                    &gtk4::gdk::RGBA::new(36. / 255., 33. / 255., 43. / 255., 1.),
-                    &rect,
-                );
                 if let Some(child) = obj.child() {
                     let bounds = child.compute_bounds(&*obj).unwrap_or(rect);
                     snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);

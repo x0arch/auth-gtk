@@ -43,7 +43,7 @@ where
             "Confirm password"
         },
         if create {
-            "You will need this password to unlock AuthGTK every time it restarts."
+            "You will need this password to unlock Authenticator every time it restarts."
         } else {
             ""
         },

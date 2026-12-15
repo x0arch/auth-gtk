@@ -1,4 +1,4 @@
-use gtk4::{prelude::*, Align, Box, Button, Image, Label, Orientation, ScrolledWindow, Stack};
+use gtk4::{prelude::*, Align, Box, Button, Picture, Label, Orientation, ScrolledWindow, Stack};
 
 #[derive(Clone)]
 pub struct EmptyState {
@@ -8,22 +8,28 @@ pub struct EmptyState {
     pub error: Label,
     title: Label,
     details: Box,
-    image: Image,
+    image: gtk4::Fixed,
 }
 
 impl EmptyState {
     pub fn new(codes: &ScrolledWindow) -> Self {
         let container = Stack::new();
         container.add_named(codes, Some("codes"));
-        let content = Box::new(Orientation::Vertical, 12);
+        let content = Box::new(Orientation::Vertical, 4);
         content.set_halign(Align::Center);
         content.set_valign(Align::Center);
         content.set_margin_start(24);
         content.set_margin_end(24);
         content.set_margin_bottom(24);
 
-        let image = Image::from_resource("/io/github/x0arch/AuthGtk/empty-placeholder.svg");
-        image.set_pixel_size(240);
+        let picture = Picture::for_resource("/io/github/x0arch/AuthGtk/empty-placeholder.svg");
+        picture.set_can_shrink(false);
+        let image = gtk4::Fixed::new();
+        image.put(&picture, 0., 0.);
+        image.add_css_class("empty-placeholder");
+        image.set_size_request(240, 136);
+        image.set_halign(Align::Center);
+        image.set_margin_bottom(8);
         content.append(&image);
         let title = Label::new(Some("No codes yet"));
         title.add_css_class("empty-state-title");
@@ -55,6 +61,7 @@ impl EmptyState {
         self.container.set_visible_child_name(if has_matches {"codes"} else {"empty"});
         self.image.set_visible(empty);
         self.details.set_visible(empty);
+        self.title.set_css_classes(&[if empty { "empty-state-title" } else { "empty-search-title" }]);
         self.title.set_text(if empty {"No codes yet"} else {"No entries matching your search"});
     }
 }

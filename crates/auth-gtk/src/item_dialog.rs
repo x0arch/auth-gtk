@@ -53,6 +53,7 @@ impl ItemDialog {
         crate::controls::bind_field(&name_entry, &name_box);
         let name_error = crate::controls::field_error(&name_entry, &name_box);
         content.append(&name_box);
+        dialog.set_focus(Some(&name_entry));
 
         // Field 2: Secret
         let secret_box = Box::new(Orientation::Vertical, 0);

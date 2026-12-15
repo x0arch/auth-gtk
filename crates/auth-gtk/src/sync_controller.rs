@@ -24,6 +24,12 @@ pub struct SyncStatus {
     pub error: Option<String>,
 }
 
+impl SyncStatus {
+    pub fn enabled(&self) -> bool {
+        self.connected || self.busy
+    }
+}
+
 enum Command {
     Login(bool),
     Sync(u64),
@@ -43,7 +49,7 @@ pub struct SyncController {
     tx: mpsc::Sender<Command>,
     cancel: Arc<AtomicBool>,
     status_listeners: RefCell<Vec<Box<dyn Fn(&SyncStatus)>>>,
-    metadata_listeners: RefCell<Vec<Box<dyn Fn()>>>,
+    metadata_listeners: RefCell<Vec<Box<dyn Fn(&SyncStatus)>>>,
     app: Rc<RefCell<Option<gio::Application>>>,
     hold_guard: Rc<RefCell<Option<gio::ApplicationHoldGuard>>>,
     hold_timeout: Rc<RefCell<Option<glib::SourceId>>>,
@@ -141,7 +147,7 @@ impl SyncController {
                     on_updated();
                 } else if event.metadata_changed {
                     for listener in controller.metadata_listeners.borrow().iter() {
-                        listener();
+                        listener(&event.status);
                     }
                 }
             }
@@ -410,7 +416,7 @@ impl SyncController {
         self.status_listeners.borrow_mut().push(Box::new(f));
     }
 
-    pub fn on_metadata_change(&self, f: impl Fn() + 'static) {
+    pub fn on_metadata_change(&self, f: impl Fn(&SyncStatus) + 'static) {
         self.metadata_listeners.borrow_mut().push(Box::new(f));
     }
 

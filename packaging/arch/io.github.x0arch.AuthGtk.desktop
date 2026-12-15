@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=AuthGTK
+Name=Orbit
 Comment=Native GTK4 two-factor authentication (2FA) client
 Exec=proton-authenticator-rs
 Icon=io.github.x0arch.AuthGtk

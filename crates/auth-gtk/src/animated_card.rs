@@ -9,6 +9,7 @@ mod imp {
 
     #[derive(Default)]
     pub struct AnimatedCard {
+        pub sort_order: Cell<i64>,
         pub grid: glib::WeakRef<gtk4::FlowBox>,
         pub previous: Cell<Option<(f32, f32)>>,
         pub offset: Cell<(f32, f32)>,
@@ -19,6 +20,7 @@ mod imp {
         pub press_amount: Cell<f64>,
         pub press_animation: RefCell<Option<adw::TimedAnimation>>,
         pub search_terms: RefCell<(String, String)>,
+        pub search_labels: [glib::WeakRef<gtk4::Label>; 2],
     }
 
     #[glib::object_subclass]
@@ -97,13 +99,8 @@ impl AnimatedCard {
         press.set_button(gtk4::gdk::BUTTON_PRIMARY);
         press.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let weak = obj.downgrade();
-        press.connect_pressed(move |_, _, x, y| {
+        press.connect_pressed(move |_, _, _, _| {
             if let Some(card) = weak.upgrade() {
-                if card.pick(x, y, gtk4::PickFlags::DEFAULT).is_some_and(|w| {
-                    w.is::<gtk4::Button>() || w.ancestor(gtk4::Button::static_type()).is_some()
-                }) {
-                    return;
-                }
                 card.set_pressed(true);
             }
         });
@@ -212,6 +209,28 @@ impl AnimatedCard {
         *self.imp().search_terms.borrow_mut() = (issuer.to_lowercase(), name.to_lowercase());
     }
 
+    pub fn set_search_labels(&self, issuer: &gtk4::Label, account: &gtk4::Label) {
+        self.imp().search_labels[0].set(Some(issuer));
+        self.imp().search_labels[1].set(Some(account));
+    }
+
+    pub fn filter_and_highlight(&self, query: &str) -> bool {
+        let matched = self.matches_normalized_query(query);
+        for label in &self.imp().search_labels {
+            if let Some(label) = label.upgrade() {
+                let attrs = if matched && !query.is_empty() {
+                    highlight_matches(&label.text(), query)
+                } else {
+                    None
+                };
+                if attrs.is_some() || label.attributes().is_some() {
+                    label.set_attributes(attrs.as_ref());
+                }
+            }
+        }
+        matched
+    }
+
     pub fn matches_normalized_query(&self, query: &str) -> bool {
         if query.is_empty() {
             return true;
@@ -219,4 +238,54 @@ impl AnimatedCard {
         let terms = self.imp().search_terms.borrow();
         terms.0.contains(query) || terms.1.contains(query)
     }
+}
+
+fn highlight_matches(text: &str, query: &str) -> Option<gtk4::pango::AttrList> {
+    use gtk4::pango::{AttrInt, AttrList, Weight};
+
+    let lower = text.to_lowercase();
+    if query.is_empty() || !lower.contains(query) {
+        return None;
+    }
+
+    // Pango indexes the original UTF-8 bytes. Lowercasing can change their count.
+    let mut offsets = Vec::with_capacity(lower.len());
+    for (start, ch) in text.char_indices() {
+        let end = start + ch.len_utf8();
+        for c in ch.to_lowercase() {
+            offsets.extend(std::iter::repeat_n((start, end), c.len_utf8()));
+        }
+    }
+    let attrs = AttrList::new();
+    for (i, _) in lower.match_indices(query) {
+        let start = offsets[i].0 as u32;
+        let end = offsets[i + query.len() - 1].1 as u32;
+        let mut attr = AttrInt::new_weight(Weight::Bold);
+        attr.set_start_index(start);
+        attr.set_end_index(end);
+        attrs.insert(attr);
+    }
+    Some(attrs)
+}
+
+#[test]
+fn highlights_use_original_utf8_offsets_and_clear_on_empty_search() {
+    let text = "İ<>Тест & тЕст";
+    let attrs = highlight_matches(text, "тест").unwrap();
+    let mut matches: Vec<_> = attrs
+        .attributes()
+        .into_iter()
+        .map(|attr| {
+            assert_eq!(attr.attr_class().type_(), gtk4::pango::AttrType::Weight);
+            assert_eq!(
+                attr.downcast_ref::<gtk4::pango::AttrInt>().unwrap().value(),
+                700
+            );
+            (attr.start_index(), attr.end_index())
+        })
+        .collect();
+    matches.sort_unstable();
+    assert_eq!(matches, [(4, 12), (15, 23)]);
+    assert!(highlight_matches(text, "").is_none());
+    assert!(highlight_matches(text, "absent").is_none());
 }

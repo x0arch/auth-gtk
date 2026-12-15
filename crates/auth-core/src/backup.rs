@@ -66,6 +66,19 @@ impl BackupManager {
         filename: Option<&str>,
         password: Option<&str>,
     ) -> Result<Vec<AuthenticatorItem>, BackupError> {
+        Self::import_with_skips(Some(source), data, filename, password).map(|(items, _)| items)
+    }
+
+    /// Retain the number of skipped entries without exposing parser diagnostics in the UI.
+    pub fn import_with_skips(
+        source: Option<ImportSource>,
+        data: &[u8],
+        filename: Option<&str>,
+        password: Option<&str>,
+    ) -> Result<(Vec<AuthenticatorItem>, usize), BackupError> {
+        let Some(source) = source else {
+            return Self::detect_with_skips(data, filename, password);
+        };
         let parsed: Result<ImportResult, ThirdPartyImportError> =
             if source == ImportSource::ProtonPass {
                 parse_pass_zip(data).map_err(Into::into)
@@ -119,7 +132,8 @@ impl BackupManager {
                 "No supported authenticator codes found in this file".into(),
             ));
         }
-        Ok(convert_import_result(result))
+        let skipped = result.errors.len();
+        Ok((convert_import_result(result), skipped))
     }
 
     /// Auto-detect an export and preserve password errors so the UI can retry.
@@ -128,6 +142,14 @@ impl BackupManager {
         filename: Option<&str>,
         password: Option<&str>,
     ) -> Result<Vec<AuthenticatorItem>, BackupError> {
+        Self::detect_with_skips(data, filename, password).map(|(items, _)| items)
+    }
+
+    fn detect_with_skips(
+        data: &[u8],
+        filename: Option<&str>,
+        password: Option<&str>,
+    ) -> Result<(Vec<AuthenticatorItem>, usize), BackupError> {
         for source in [
             ImportSource::ProtonPass,
             ImportSource::ProtonAuthenticator,
@@ -137,7 +159,7 @@ impl BackupManager {
             ImportSource::LastPass,
             ImportSource::Google,
         ] {
-            match Self::import_from(source, data, filename, password) {
+            match Self::import_with_skips(Some(source), data, filename, password) {
                 Ok(items) => return Ok(items),
                 Err(error @ (BackupError::PasswordRequired | BackupError::WrongPassword)) => {
                     return Err(error);
@@ -151,7 +173,7 @@ impl BackupManager {
                     || text.trim_start().starts_with("steam://")
             })
         {
-            return Self::import_from(ImportSource::Ente, data, filename, password);
+            return Self::import_with_skips(Some(ImportSource::Ente), data, filename, password);
         }
         Err(BackupError::ImportFailed(ThirdPartyImportError::BadContent))
     }
@@ -315,6 +337,16 @@ mod tests {
             let items = BackupManager::import_from(source, data, Some(filename), Some("test")).unwrap();
             assert_eq!(items.len(), count);
             assert_eq!(BackupManager::import_data(data, Some(filename), Some("test")).unwrap().len(), count);
+        }
+    }
+
+    #[test]
+    fn mixed_import_counts_skips_for_explicit_and_detected_sources() {
+        let data = b"otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP\ninvalid entry";
+        for source in [Some(ImportSource::Ente), None] {
+            let (items, skipped) =
+                BackupManager::import_with_skips(source, data, Some("codes.txt"), None).unwrap();
+            assert_eq!((items.len(), skipped), (1, 1));
         }
     }
 

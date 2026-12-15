@@ -71,6 +71,15 @@ fn backdrop(widget: &gtk4::Widget, value: bool) {
     }
 }
 
+fn output_path(path: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(path);
+    if path.parent() == Some(std::path::Path::new("/tmp")) {
+        std::env::temp_dir().join(path.file_name().unwrap())
+    } else {
+        path.to_owned()
+    }
+}
+
 fn capture(widget: &impl IsA<gtk4::Widget>, window: &adw::ApplicationWindow, path: &str) {
     let widget = widget.as_ref();
     if std::env::var_os("PROTON_CHECK_METRICS").is_some() {
@@ -99,7 +108,7 @@ fn capture(widget: &impl IsA<gtk4::Widget>, window: &adw::ApplicationWindow, pat
                 ));
             }
         }
-        std::fs::write(format!("{path}.txt"), metrics).unwrap();
+        std::fs::write(output_path(&format!("{path}.txt")), metrics).unwrap();
     }
     let viewport = widget
         .compute_bounds(&widget.parent().expect("snapshot parent"))
@@ -123,7 +132,7 @@ fn capture(widget: &impl IsA<gtk4::Widget>, window: &adw::ApplicationWindow, pat
         .renderer()
         .expect("renderer")
         .render_texture(&node, Some(&viewport))
-        .save_to_png(path)
+        .save_to_png(output_path(path))
         .expect("PNG");
 }
 
@@ -156,7 +165,7 @@ fn capture_window(window: &adw::ApplicationWindow, path: &str) {
                 window.height() as f32,
             )),
         )
-        .save_to_png(path)
+        .save_to_png(output_path(path))
         .unwrap();
 }
 
@@ -278,33 +287,15 @@ async fn check_components(app: &adw::Application) {
         );
         let next = descendants(&card)
             .into_iter()
-            .find_map(|w| {
-                w.downcast::<gtk4::Button>()
-                    .ok()
-                    .filter(|b| b.has_css_class("item-next-copy-button"))
-            })
+            .find(|w| w.has_css_class("item-next-code"))
             .unwrap();
-        let expected = descendants(&next)
-            .into_iter()
-            .find_map(|w| {
-                w.downcast::<gtk4::Label>()
-                    .ok()
-                    .filter(|l| l.has_css_class("item-next-code"))
-            })
-            .unwrap()
-            .text()
-            .replace(' ', "");
-        assert!(
-            next.allocated_width() >= 88,
-            "Next hit area is too narrow: {}",
-            next.allocated_width()
-        );
+        assert!(next.ancestor(gtk4::Button::static_type()).is_none());
         let copy_notifications = || {
             descendants(&main.window)
                 .into_iter()
                 .filter_map(|w| w.downcast::<gtk4::Label>().ok())
                 .map(|label| label.text().to_string())
-                .filter(|text| matches!(text.as_str(), "Code copied" | "Next code copied"))
+                .filter(|text| matches!(text.as_str(), "One-time code copied" | "Next code copied"))
                 .collect::<Vec<_>>()
         };
         let assert_copy_notification = |expected: &str| {
@@ -314,13 +305,7 @@ async fn check_components(app: &adw::Application) {
                 "copy notification did not update immediately"
             );
         };
-        next.emit_clicked();
         let clipboard = gtk4::gdk::Display::default().unwrap().clipboard();
-        assert_eq!(
-            clipboard.read_text_future().await.unwrap().as_deref(),
-            Some(expected.as_str())
-        );
-        assert_copy_notification("Next code copied");
         let current = descendants(&card)
             .into_iter()
             .find(|w| w.has_css_class("item-current-code"))
@@ -346,15 +331,28 @@ async fn check_components(app: &adw::Application) {
             clipboard.read_text_future().await.unwrap().as_deref(),
             Some(current.as_str())
         );
-        assert_copy_notification("Code copied");
+        assert_copy_notification("One-time code copied");
+        let next_text = next.downcast_ref::<gtk4::Label>().unwrap().text().replace(' ', "");
+        let bounds = next.compute_bounds(&card).unwrap();
+        let click_next = || click.emit_by_name::<()>(
+            "released",
+            &[
+                &1i32,
+                &((bounds.x() + bounds.width() / 2.) as f64),
+                &((bounds.y() + bounds.height() / 2.) as f64),
+            ],
+        );
+        clipboard.set_text("next-guard");
         for _ in 0..5 {
-            next.emit_clicked();
+            click_next();
             assert_copy_notification("Next code copied");
-            click.emit_by_name::<()>("released", &[&1i32, &20.0f64, &40.0f64]);
-            assert_copy_notification("Code copied");
         }
+        assert_eq!(
+            clipboard.read_text_future().await.unwrap().as_deref(),
+            Some(next_text.as_str())
+        );
         glib::timeout_future(Duration::from_millis(3300)).await;
-        next.emit_clicked();
+        click_next();
         glib::timeout_future(Duration::from_millis(2500)).await;
         assert_copy_notification("Next code copied");
         wait_until("last copy notification expires", || {
@@ -366,23 +364,9 @@ async fn check_components(app: &adw::Application) {
             copy_notifications().is_empty(),
             "stale copy notification reappeared"
         );
-        next.emit_clicked();
+        click_next();
         assert_copy_notification("Next code copied");
         println!("Copy notifications: immediate replacement, timeout reset and no backlog: OK");
-        let bounds = next.compute_bounds(&card).unwrap();
-        clipboard.set_text("next-guard");
-        click.emit_by_name::<()>(
-            "released",
-            &[
-                &1i32,
-                &((bounds.x() + bounds.width() / 2.) as f64),
-                &((bounds.y() + bounds.height() / 2.) as f64),
-            ],
-        );
-        assert_eq!(
-            clipboard.read_text_future().await.unwrap().as_deref(),
-            Some("next-guard")
-        );
         gtk4::Settings::default()
             .unwrap()
             .set_gtk_enable_animations(true);
@@ -409,28 +393,30 @@ async fn check_components(app: &adw::Application) {
         old_card.upgrade().is_none(),
         "reloading accounts retained the old card"
     );
-    let next = descendants(&main.window)
+    let hidden = descendants(&main.window)
         .into_iter()
-        .find_map(|w| {
-            w.downcast::<gtk4::Button>()
-                .ok()
-                .filter(|b| b.has_css_class("item-next-copy-button"))
-        })
+        .find_map(|w| w.downcast::<animated_card::AnimatedCard>().ok())
         .unwrap();
-    next.emit_clicked();
-    let hidden_next = gtk4::gdk::Display::default()
+    let click = hidden.observe_controllers().iter::<glib::Object>()
+        .find_map(|c| c.ok()?.downcast::<gtk4::GestureClick>().ok().filter(|g| {
+            g.propagation_phase() == gtk4::PropagationPhase::Bubble
+                && g.button() == gtk4::gdk::BUTTON_PRIMARY
+        })).unwrap();
+    gtk4::gdk::Display::default().unwrap().clipboard().set_text("hidden-guard");
+    click.emit_by_name::<()>("released", &[&1i32, &20.0f64, &40.0f64]);
+    let hidden_code = gtk4::gdk::Display::default()
         .unwrap()
         .clipboard()
         .read_text_future()
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(hidden_next.len(), 6);
+    assert_eq!(hidden_code.len(), 6);
     assert!(
-        hidden_next.chars().all(|c| c.is_ascii_digit()),
-        "hidden Next copied the mask instead of the code"
+        hidden_code.chars().all(|c| c.is_ascii_digit()),
+        "hidden card copied the mask instead of the code"
     );
-    drop(next);
+    drop(hidden);
     println!("Card pointer, press/release, separate Next copy, hidden codes and row disposal: OK");
     row.item.borrow_mut().payload.issuer = "Unknown service".into();
     row.refresh_labels();
@@ -625,8 +611,8 @@ async fn check_components(app: &adw::Application) {
         .into_iter()
         .find_map(|w| w.downcast::<gtk4::MenuButton>().ok())
         .unwrap();
+    import.popup();
     let popup = import.popover().unwrap();
-    popup.popup();
     glib::timeout_future(Duration::from_millis(150)).await;
     let providers: Vec<_> = descendants(&popup)
         .into_iter()
@@ -820,7 +806,7 @@ async fn check_components(app: &adw::Application) {
         .filter_map(|w| w.downcast::<gtk4::Label>().ok())
         .map(|l| l.text().to_string())
         .collect();
-    assert!(labels.iter().any(|t| t == "Unlock AuthGTK"));
+    assert!(labels.iter().any(|t| t == "Unlock Authenticator"));
     assert!(labels.iter().any(|t| t == "Enter your password:"));
     let icon_img = descendants(&unlock.container)
         .into_iter()
@@ -1055,6 +1041,7 @@ async fn check_dialogs(
     gtk4::Settings::default()
         .unwrap()
         .set_gtk_enable_animations(true);
+    db.set_setting("last_backup_epoch", "1777608000").unwrap();
     let sync = sync_controller::SyncController::new(db.clone(), key.clone(), || {});
     preferences_dialog::PreferencesDialog::show(
         &window,
@@ -1071,12 +1058,14 @@ async fn check_dialogs(
         capture_window(&window, &path);
     }
     let widgets = descendants(&dialog);
-    assert!(!widgets.iter().any(|widget| {
+    assert!(widgets.iter().any(|widget| {
         widget
             .clone()
             .downcast::<gtk4::Label>()
             .is_ok_and(|label| label.text() == "Theme")
     }));
+    assert!(widgets.iter().any(|w| w.downcast_ref::<gtk4::Label>()
+        .is_some_and(|label| label.text().contains("Last backup:"))));
     let switches: Vec<_> = widgets
         .iter()
         .filter_map(|widget| widget.clone().downcast::<gtk4::Switch>().ok())
@@ -1099,7 +1088,14 @@ async fn check_dialogs(
     );
     switches[1].set_active(true);
     switches[3].set_active(false);
-    selects[1].set_selected(1);
+    for (index, name) in [(2, "light"), (1, "dark"), (0, "auto")] {
+        selects[1].set_selected(index);
+        assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some(name));
+        if name != "auto" {
+            assert_eq!(window.has_css_class("auth-light"), name == "light");
+        }
+    }
+    selects[2].set_selected(1);
     assert_eq!(
         db.get_setting("hide_codes").unwrap().as_deref(),
         Some("true")
@@ -1147,8 +1143,8 @@ async fn check_dialogs(
         &window,
         &format!("/tmp/proton-{tag}-settings.png"),
     );
+    import_btn.popup();
     let import_popup = import_btn.popover().unwrap();
-    import_popup.popup();
     glib::timeout_future(Duration::from_millis(250)).await;
     let popup_bounds = import_popup
         .child()
@@ -1351,25 +1347,39 @@ async fn check_dialogs(
     println!(
         "Advanced dialog height: {initial_height} -> {intermediate_height} -> {expanded_height}; Save code visible without scrolling"
     );
-    println!("Settings persistence and forced dark theme: OK");
+    println!("Settings persistence and theme switching: OK");
+    dialog.force_close();
+    css::apply_theme(&tag);
+    let verifier = auth_core::PasswordComponents::wrap("test-password", &[42; 32]).unwrap();
+    let unlock = unlock_view::UnlockView::new(db, verifier, |_| {});
+    window.set_content(Some(&unlock.container));
+    glib::timeout_future(Duration::from_millis(350)).await;
+    assert!(descendants(&unlock.container).iter().any(|w| {
+        w.downcast_ref::<gtk4::Label>().is_some_and(|l| l.text() == "Unlock Authenticator")
+    }));
+    assert!(descendants(&unlock.container).iter().any(|w| {
+        w.has_css_class("unlock-icon") && w.width() == 64 && w.height() == 64
+    }));
+    capture_window(&window, &format!("/tmp/proton-{tag}-unlock.png"));
     app.quit();
 }
 
 fn main() -> glib::ExitCode {
+    if let Some(status) = controls::run_file_chooser() {
+        return status;
+    }
     let report_panic = std::panic::take_hook();
     std::panic::set_hook(std::boxed::Box::new(move |info| {
         report_panic(info);
         std::process::exit(101);
     }));
     fonts::register();
-    unsafe {
-        std::env::set_var("GSK_RENDERER", "cairo");
-    }
     gtk4::gio::resources_register_include!("auth.gresource").unwrap();
     let app = adw::Application::builder()
         .application_id("io.github.x0arch.AuthGtk.VisualCheck")
         .flags(gtk4::gio::ApplicationFlags::NON_UNIQUE)
         .build();
+    app.connect_startup(css::track_theme);
     app.connect_activate(|app| {
         gtk4::Settings::default()
             .unwrap()
@@ -1395,7 +1405,7 @@ fn main() -> glib::ExitCode {
             .default_height(720)
             .build();
         window.add_css_class("main-app-window");
-        css::force_dark_theme();
+        css::apply_theme(&std::env::var("PROTON_CHECK_THEME").unwrap_or_else(|_| "dark".into()));
         if std::env::var_os("PROTON_CHECK_COMPONENTS_ONLY").is_some() {
             let app = app.clone();
             glib::spawn_future_local(async move {
@@ -1417,6 +1427,9 @@ fn main() -> glib::ExitCode {
         let rows = Rc::new(std::cell::RefCell::new(Vec::new()));
         let db = auth_core::Database::open_in_memory().unwrap();
         let key = zeroize::Zeroizing::new(vec![42; 32]);
+        if let Ok(theme) = std::env::var("PROTON_CHECK_THEME") {
+            db.set_setting("theme", &theme).unwrap();
+        }
         let toast = adw::ToastOverlay::new();
         toolbar.set_content(Some(&grid));
         let drag_overlay = gtk4::Overlay::new();
@@ -1444,6 +1457,19 @@ fn main() -> glib::ExitCode {
             db.insert_item(&item, &key).unwrap();
             let row = item_row::ItemRow::new(item);
             row.update_code("123456", "654321");
+            if issuer == "Google" {
+                let spinner = descendants(&row.container).into_iter()
+                    .find_map(|widget| widget.downcast::<gtk4::Spinner>().ok()).unwrap();
+                row.update_sync_indicator(true);
+                assert!(spinner.is_spinning() && spinner.get_visible());
+                row.update_sync_indicator(false);
+                assert!(!spinner.is_spinning() && !spinner.get_visible());
+                assert!(row.container.filter_and_highlight("goo"));
+                assert!(descendants(&row.container).into_iter().any(|w| {
+                    w.downcast::<gtk4::Label>().is_ok_and(|l| l.text() == "Google" && l.attributes().is_some())
+                }));
+                row.container.filter_and_highlight("");
+            }
             row.update_progress(seconds as f64 / 30., seconds);
             grid.append(&row.container);
             drag.attach(&row);
@@ -1487,19 +1513,16 @@ fn main() -> glib::ExitCode {
                     assert!(entry.has_css_class("empty-search"));
                     entry.set_text("query");
                     assert!(!entry.has_css_class("empty-search"));
-                    entry.set_text("");
+                    assert!(entry.icon_paintable(gtk4::EntryIconPosition::Secondary).is_some());
+                    entry.emit_by_name::<()>("icon-release", &[&gtk4::EntryIconPosition::Secondary]);
+                    assert!(entry.text().is_empty());
                     assert!(entry.has_css_class("empty-search"));
                     let first = rows.borrow()[0].container.parent().unwrap();
                     let last = rows.borrow()[2].container.parent().unwrap();
-                    let source = first
+                    let gesture = grid
                         .observe_controllers()
                         .iter::<glib::Object>()
-                        .find_map(|item| item.ok()?.downcast::<gtk4::DragSource>().ok())
-                        .unwrap();
-                    let target = grid
-                        .observe_controllers()
-                        .iter::<glib::Object>()
-                        .find_map(|item| item.ok()?.downcast::<gtk4::DropTarget>().ok())
+                        .find_map(|item| item.ok()?.downcast::<gtk4::GestureDrag>().ok())
                         .unwrap();
                     let bounds = last.compute_bounds(&grid).unwrap();
                     let x = (bounds.x() + bounds.width() / 2.) as f64;
@@ -1507,16 +1530,11 @@ fn main() -> glib::ExitCode {
                     let first_bounds = first.compute_bounds(&grid).unwrap();
                     let initial_x = (first_bounds.x() + first_bounds.width() / 2.) as f64;
                     let initial_y = (first_bounds.y() + first_bounds.height() / 2.) as f64;
-                    assert!(
-                        source
-                            .emit_by_name::<Option<gtk4::gdk::ContentProvider>>(
-                                "prepare",
-                                &[&20.0f64, &20.0f64]
-                            )
-                            .is_some()
-                    );
-                    target.emit_by_name::<gtk4::gdk::DragAction>("enter", &[&x, &y]);
-                    target.emit_by_name::<gtk4::gdk::DragAction>("motion", &[&x, &y]);
+                    let begin = || gesture.emit_by_name::<()>("drag-begin", &[&initial_x, &initial_y]);
+                    let move_to_last = || gesture.emit_by_name::<()>("drag-update", &[&(x-initial_x), &(y-initial_y)]);
+                    begin();
+                    move_to_last();
+                    move_to_last();
                     assert_eq!(
                         rows.borrow()
                             .iter()
@@ -1532,8 +1550,7 @@ fn main() -> glib::ExitCode {
                             .collect::<Vec<_>>(),
                         ["Google", "GitHub", "Example"]
                     );
-                    target
-                        .emit_by_name::<gtk4::gdk::DragAction>("motion", &[&initial_x, &initial_y]);
+                    gesture.emit_by_name::<()>("drag-update", &[&0f64, &0f64]);
                     assert_eq!(
                         rows.borrow()
                             .iter()
@@ -1541,7 +1558,7 @@ fn main() -> glib::ExitCode {
                             .collect::<Vec<_>>(),
                         ["Google", "GitHub", "Example"]
                     );
-                    target.emit_by_name::<gtk4::gdk::DragAction>("motion", &[&x, &y]);
+                    move_to_last();
                     drag.cancel();
                     assert_eq!(
                         rows.borrow()
@@ -1550,13 +1567,9 @@ fn main() -> glib::ExitCode {
                             .collect::<Vec<_>>(),
                         ["Google", "GitHub", "Example"]
                     );
-                    source.emit_by_name::<Option<gtk4::gdk::ContentProvider>>(
-                        "prepare",
-                        &[&20.0f64, &20.0f64],
-                    );
-                    target.emit_by_name::<gtk4::gdk::DragAction>("enter", &[&x, &y]);
-                    let value = glib::BoxedValue("Google".to_value());
-                    assert!(target.emit_by_name::<bool>("drop", &[&value, &x, &y]));
+                    begin();
+                    move_to_last();
+                    gesture.emit_by_name::<()>("drag-end", &[&(x-initial_x), &(y-initial_y)]);
                     assert_eq!(
                         db.list_items(&key)
                             .unwrap()

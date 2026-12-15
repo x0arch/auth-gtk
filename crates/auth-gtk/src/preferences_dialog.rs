@@ -1,6 +1,6 @@
 use auth_core::{BackupError, BackupManager, Database, KeyringAdapter};
 use gtk4::{
-    Align, Box, Button, FileDialog, Label, Orientation, Switch, Window, gio, glib, prelude::*,
+    Align, Box, Button, FileChooserAction, Label, Orientation, Switch, Window, gio, glib, prelude::*,
 };
 use libadwaita::{self as adw, prelude::*};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
@@ -19,6 +19,19 @@ fn setting(db: &Database, key: &str, default: &str) -> String {
         .ok()
         .flatten()
         .unwrap_or_else(|| default.into())
+}
+
+fn backup_subtitle(db: &Database) -> String {
+    let retention = "Only the last 5 daily backups are kept.";
+    let last = setting(db, "last_backup_epoch", "")
+        .parse::<i64>()
+        .ok()
+        .and_then(|epoch| glib::DateTime::from_unix_local(epoch).ok())
+        .and_then(|date| date.format("%x %H:%M").ok());
+    match last {
+        Some(date) => format!("Last backup: {date}.\n{retention}"),
+        None => retention.into(),
+    }
 }
 
 fn bind_toggle(
@@ -254,7 +267,7 @@ impl PreferencesDialog {
         let enabled = setting(&db, "auto_backup", "false") == "true"
             && db.get_setting("backup_password").ok().flatten().is_some();
         auto_switch.set_active(enabled);
-        let subtitle = Label::new(Some("Only the last 5 daily backups are kept."));
+        let subtitle = Label::new(Some(&backup_subtitle(&db)));
         rows.append(&controls::row_with_subtitle(
             "Automatic backups",
             &subtitle,
@@ -283,6 +296,7 @@ impl PreferencesDialog {
         let key_auto = storage_key.clone();
         let auto_error = error.clone();
         let folder_row_weak = folder_row.downgrade();
+        let auto_subtitle = subtitle.clone();
         auto_switch.connect_active_notify(move |switch| {
             let requested = switch.is_active();
             if requested == auto_confirmed.get() {
@@ -317,6 +331,8 @@ impl PreferencesDialog {
             let confirmed = auto_confirmed.clone();
             let switch = switch.downgrade();
             let row = folder_row_weak.clone();
+            let subtitle = auto_subtitle.clone();
+            let backup_db = db.clone();
             password_dialog::show(
                 &dialog,
                 "Set backup password",
@@ -334,6 +350,7 @@ impl PreferencesDialog {
                     .map_err(|error| error.to_string())
                 },
                 move || {
+                    subtitle.set_text(&backup_subtitle(&backup_db));
                     confirmed.set(true);
                     if let Some(switch) = switch.upgrade() {
                         switch.set_active(true);
@@ -355,48 +372,65 @@ impl PreferencesDialog {
             let db = folder_db.clone();
             let key = folder_key.clone();
             let label = directory_label.clone();
+            let subtitle = subtitle.clone();
+            let backup_db = db.clone();
             let error = folder_error.clone();
             glib::spawn_future_local(async move {
-                let chooser = FileDialog::builder().title("Choose backup folder").build();
                 let Some(parent) = root_window(&dialog) else {
                     return;
                 };
-                match chooser.select_folder_future(Some(&parent)).await {
-                    Ok(file) => {
-                        let Some(path) = file.path() else {
-                            controls::show_error(&error, "Choose a local folder");
-                            return;
-                        };
-                        let display = path.to_string_lossy().to_string();
-                        match gio::spawn_blocking(move || {
-                            auth_core::daily_backups::change_directory(
-                                &db,
-                                &key,
-                                &path,
-                                crate::backup_controller::now(),
-                            )
-                        })
-                        .await
-                        {
-                            Ok(Ok(_)) => {
-                                label.set_text(&display);
-                                error.set_visible(false);
-                            }
-                            Ok(Err(problem)) => controls::show_error(&error, &problem.to_string()),
-                            Err(_) => controls::show_error(
-                                &error,
-                                "Could not create a backup in this folder",
-                            ),
+                let files = controls::choose_files(
+                    &parent, "Choose backup folder", FileChooserAction::SelectFolder, false, &[],
+                ).await;
+                if let Some(file) = files.first() {
+                    let Some(path) = file.path() else {
+                        controls::show_error(&error, "Choose a local folder");
+                        return;
+                    };
+                    let display = path.to_string_lossy().to_string();
+                    match gio::spawn_blocking(move || {
+                        auth_core::daily_backups::change_directory(
+                            &db,
+                            &key,
+                            &path,
+                            crate::backup_controller::now(),
+                        )
+                    })
+                    .await
+                    {
+                        Ok(Ok(_)) => {
+                            label.set_text(&display);
+                            subtitle.set_text(&backup_subtitle(&backup_db));
+                            error.set_visible(false);
                         }
+                        Ok(Err(problem)) => controls::show_error(&error, &problem.to_string()),
+                        Err(_) => controls::show_error(
+                            &error,
+                            "Could not create a backup in this folder",
+                        ),
                     }
-                    Err(problem) if problem.matches(gtk4::DialogError::Dismissed) => {}
-                    Err(problem) => controls::show_error(&error, &problem.to_string()),
                 }
             });
         });
         content.append(&backups);
 
         let (appearance, rows) = controls::section("Appearance");
+        let theme = match setting(&db, "theme", "auto").as_str() {
+            "dark" => 1,
+            "light" => 2,
+            _ => 0,
+        };
+        let theme_select = controls::select(&["Automatic", "Dark", "Light"], theme, 140);
+        let theme_db = db.clone();
+        bind_select(
+            &theme_select,
+            db.clone(),
+            "theme",
+            &["auto", "dark", "light"],
+            &error,
+            Rc::new(move || crate::css::apply_theme(&setting(&theme_db, "theme", "auto"))),
+        );
+        rows.append(&controls::inline_row("Theme", &theme_select));
         let digit_select = controls::select(
             &["Plain", "Boxed"],
             u32::from(setting(&db, "digit_style", "plain") == "boxed"),
@@ -442,13 +476,21 @@ impl PreferencesDialog {
             .css_classes(["proton-outline-btn"])
             .build();
         export.set_cursor_from_name(Some("pointer"));
-        import.set_popover(Some(&crate::import_dialog::menu(
-            &dialog,
-            db.clone(),
-            storage_key.clone(),
-            imported,
-            &error,
-        )));
+        let import_dialog = dialog.downgrade();
+        let import_db = db.clone();
+        let import_key = storage_key.clone();
+        let import_error = error.clone();
+        import.set_create_popup_func(move |button| {
+            if button.popover().is_none() && let Some(dialog) = import_dialog.upgrade() {
+                button.set_popover(Some(&crate::import_dialog::menu(
+                    &dialog,
+                    import_db.clone(),
+                    import_key.clone(),
+                    imported.clone(),
+                    &import_error,
+                )));
+            }
+        });
         let export_dialog = dialog.downgrade();
         export.connect_clicked(move |_| {
             if let Some(dialog) = export_dialog.upgrade() {
@@ -461,16 +503,6 @@ impl PreferencesDialog {
         content.append(&data);
         content.append(&error);
         crate::controls::present_modal(&dialog, parent);
-    }
-
-    pub fn import_file(
-        parent: &impl IsA<gtk4::Widget>,
-        db: Database,
-        key: Zeroizing<Vec<u8>>,
-        imported: Rc<dyn Fn()>,
-        error: &Label,
-    ) {
-        crate::import_dialog::choose_file(parent, db, key, imported, error);
     }
 
     fn export_dialog(parent: &adw::Dialog, db: Database, key: Zeroizing<Vec<u8>>) {
@@ -562,22 +594,12 @@ impl PreferencesDialog {
                 dialog.set_sensitive(true);
                 return;
             };
-            let mut chooser = FileDialog::builder()
-                .title("Save AuthGTK Backup")
-                .initial_name("proton_authenticator_backup.json");
-            if let Some(folder) = controls::default_downloads_folder() {
-                chooser = chooser.initial_folder(&folder);
-            }
-            let chooser = chooser.build();
-            let file = match chooser.save_future(Some(&parent)).await {
-                Ok(file) => file,
-                Err(problem) => {
-                    dialog.set_sensitive(true);
-                    if !problem.matches(gtk4::DialogError::Dismissed) {
-                        controls::show_error(&error, &problem.to_string());
-                    }
-                    return;
-                }
+            let files = controls::choose_files(
+                &parent, "Save Orbit Backup", FileChooserAction::Save, false, &[],
+            ).await;
+            let Some(file) = files.first() else {
+                dialog.set_sensitive(true);
+                return;
             };
             let Some(path) = file.path() else {
                 dialog.set_sensitive(true);

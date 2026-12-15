@@ -40,23 +40,31 @@ fn disable_core_dumps() {
 }
 
 fn main() -> glib::ExitCode {
+    if let Some(status) = controls::run_file_chooser() {
+        return status;
+    }
     #[cfg(target_os = "linux")]
     disable_core_dumps();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // Keep the low-memory fallback unless the desktop explicitly selects a renderer.
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        // No worker threads have started yet.
+        unsafe { std::env::set_var("GSK_RENDERER", "cairo") };
+    }
     fonts::register();
     gtk4::gio::resources_register_include!("auth.gresource").expect("embedded resources");
-
-    // Enforce Cairo renderer for strict RAM constraint (~20 MB Private Dirty, < 100 MB RSS)
-    unsafe {
-        std::env::set_var("GSK_RENDERER", "cairo");
-    }
 
     let app = adw::Application::builder()
         .application_id("io.github.x0arch.AuthGtk")
         .build();
 
-    app.connect_startup(|_| {
-        css::force_dark_theme();
+    app.connect_startup(|app| {
+        if let Some(settings) = gtk4::Settings::default() {
+            settings.set_gtk_error_bell(false);
+            settings.set_gtk_enable_input_feedback_sounds(false);
+            settings.set_gtk_enable_event_sounds(false);
+        }
+        css::track_theme(app);
         load_css();
     });
 
@@ -74,12 +82,13 @@ fn main() -> glib::ExitCode {
             }
         };
 
+        css::apply_theme(db.get_setting("theme").ok().flatten().as_deref().unwrap_or("auto"));
         let keyring = KeyringAdapter::default();
         match auth_core::app_lock::prepare_unlock(&db, &keyring) {
             Ok(Some(verifier)) => {
                 let window = adw::ApplicationWindow::builder()
                     .application(app)
-                    .title("AuthGTK")
+                    .title("Orbit")
                     .default_width(1080)
                     .default_height(720)
                     .build();
@@ -145,7 +154,7 @@ fn main() -> glib::ExitCode {
 fn startup_error(app: &adw::Application, message: &str) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("AuthGTK")
+        .title("Orbit")
         .default_width(480)
         .default_height(240)
         .build();

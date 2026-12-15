@@ -28,11 +28,22 @@ pub fn build() -> (Box, Button, Entry) {
     search.set_placeholder_text(Some("Search"));
     search.set_hexpand(true);
     search.set_valign(Align::Center);
-    search.connect_changed(|entry| {
+    let clear = gtk4::gdk::Texture::from_resource("/io/github/x0arch/AuthGtk/close.svg");
+    search.connect_changed(move |entry| {
+        entry.set_icon_from_paintable(
+            gtk4::EntryIconPosition::Secondary,
+            (!entry.text().is_empty()).then_some(&clear),
+        );
         if entry.text().is_empty() {
             entry.add_css_class("empty-search");
         } else {
             entry.remove_css_class("empty-search");
+        }
+    });
+    search.connect_icon_release(|entry, position| {
+        if position == gtk4::EntryIconPosition::Secondary {
+            entry.set_text("");
+            entry.grab_focus();
         }
     });
     navbar.append(&search);

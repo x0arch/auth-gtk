@@ -1,7 +1,7 @@
 pkgname=proton-authenticator-rs
 pkgver=2.3.5
-pkgrel=10
-pkgdesc='AuthGTK: unofficial native Rust and GTK4 2FA client with Proton sync'
+pkgrel=18
+pkgdesc='Orbit: unofficial native Rust and GTK4 2FA client with Proton sync'
 arch=('x86_64')
 license=('GPL-3.0-only')
 depends=('gtk4' 'libadwaita' 'fontconfig' 'python-gobject' 'webkitgtk-6.0')

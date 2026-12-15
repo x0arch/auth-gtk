@@ -15,7 +15,11 @@ impl ProtonSyncModal {
         content.set_margin_top(56);
         content.set_margin_bottom(70);
 
-        let image = Image::from_resource("/io/github/x0arch/AuthGtk/proton-sync-dark.png");
+        let image = Image::from_resource(if libadwaita::StyleManager::default().is_dark() {
+            "/io/github/x0arch/AuthGtk/proton-sync-dark.png"
+        } else {
+            "/io/github/x0arch/AuthGtk/proton-sync-light.png"
+        });
         image.set_pixel_size(238);
         content.append(&image);
 

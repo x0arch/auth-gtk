@@ -38,12 +38,13 @@ impl UnlockView {
         content.set_margin_top(24);
         content.set_margin_bottom(24);
 
-        let icon = Image::from_resource("/io/github/x0arch/AuthGtk/authenticator-icon-gray.png");
+        let icon = Image::from_resource("/io/github/x0arch/AuthGtk/orbit-unlock.svg");
         icon.set_pixel_size(64);
+        icon.add_css_class("unlock-icon");
         icon.set_halign(Align::Center);
         icon.set_margin_bottom(24);
 
-        let title = Label::new(Some("Unlock AuthGTK"));
+        let title = Label::new(Some("Unlock Authenticator"));
         title.add_css_class("unlock-title");
         title.set_halign(Align::Center);
         title.set_justify(gtk4::Justification::Center);
@@ -103,7 +104,7 @@ impl UnlockView {
             .hexpand(true)
             .halign(Align::Fill)
             .css_classes(["cta-add-button", "unlock-submit-btn"])
-            .margin_top(12)
+            .margin_top(24)
             .build();
         unlock_btn.set_cursor_from_name(Some("pointer"));
 
