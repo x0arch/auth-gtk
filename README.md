@@ -1,17 +1,31 @@
-# Orbit
-
-<p align="left">
-  <img src="resources/app-icon.png" width="72" height="72" alt="Orbit icon">
+<p align="center">
+  <img src="resources/app-icon.png" width="96" height="96" alt="Orbit icon">
 </p>
 
-A native Linux authenticator built with Rust, GTK4 and Libadwaita. Generate TOTP and Steam Guard codes offline, or enable sync with Proton Authenticator.
+<h1 align="center">Orbit</h1>
+
+<p align="center">
+  Generate TOTP and Steam Guard codes offline on Linux.<br>
+  Sync with Proton Authenticator when you choose.
+</p>
+
+<p align="center">
+  <a href="https://github.com/x0arch/orbit/releases/latest/download/orbit-x86_64.pkg.tar.zst"><b>Arch Linux · x86_64</b></a> ·
+  <a href="https://github.com/x0arch/orbit/releases">All&nbsp;downloads</a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#backups-and-recovery">Backups</a> ·
+  <a href="#performance-on-linux">Benchmarks</a> ·
+  <a href="LICENSE">License</a> ·
+  <a href="https://github.com/x0arch/orbit/issues">Issues</a>
+</p>
 
 > [!WARNING]
 > Orbit is an unofficial client with no affiliation to Proton AG. It uses Proton’s private API and identifies itself as the official Linux client. Proton may restrict access or change the API. Orbit has not undergone an independent security audit. Keep a separate backup and [test a restore](#backups-and-recovery) before relying on it.
 
-| Account grid | Settings |
-|---|---|
-| ![Orbit account cards with current and upcoming codes](docs/screenshots/main.png) | ![Orbit settings for sync, backups and appearance](docs/screenshots/settings.png) |
+![Orbit account cards with current and upcoming codes](docs/screenshots/main.png)
 
 - Type to find an account. Click a card to copy the current code or **Next** to copy the upcoming one. Orbit clears the clipboard after 30 seconds if it still contains the copied code.
 - Drag cards to reorder them. Right-click a card to edit or delete it.
@@ -22,7 +36,13 @@ A native Linux authenticator built with Rust, GTK4 and Libadwaita. Generate TOTP
 
 ### Arch Linux
 
-From the repository root, build and install the package with `makepkg`. Install `base-devel` first if needed.
+Download the x86_64 package above and install it from the directory containing the file.
+
+```sh
+sudo pacman -U ./orbit-x86_64.pkg.tar.zst
+```
+
+To build the package yourself, install `base-devel` and run these commands from the repository root.
 
 ```sh
 cd packaging/arch
@@ -75,6 +95,8 @@ Your window manager’s close shortcut closes Orbit even with Settings open. Orb
 
 ## Backups and recovery
 
+![Orbit settings for sync, backups and appearance](docs/screenshots/settings.png)
+
 Open **Settings → Manage your data** to import or export accounts. Orbit requests the desktop file chooser for files and backup folders, with a built-in GTK4 dialog available if the request fails.
 
 - **Import** from 2FAS, Aegis, Bitwarden, Ente, LastPass, Proton Authenticator or Proton Pass. For Google Authenticator, select a PNG or JPEG containing the export QR code.
@@ -123,6 +145,9 @@ The memory estimate sums `RssAnon` and `RssShmem` from `/proc/<pid>/status` acro
 
 ## Development
 
+<details>
+<summary>Workspace, tests and build checks</summary>
+
 The workspace contains [vault and backup logic](crates/auth-core), [Proton sync](crates/auth-sync), the [GTK interface](crates/auth-gtk) and [vendored Proton crates](vendor).
 
 ```sh
@@ -149,6 +174,8 @@ PROTON_CHECK_COMPONENTS_ONLY=1 ./target/debug/visual_check
 PROTON_CHECK_TAG=verify ./target/debug/visual_check
 PROTON_CHECK_STYLE_STATES=1 ./target/debug/visual_check
 ```
+
+</details>
 
 </details>
 
