@@ -17,7 +17,7 @@ Package: proton-authenticator-rs
 Version: $version
 Architecture: amd64
 Maintainer: x0arch <x0arch@users.noreply.github.com>
-Depends: ${deps#shlibs:Depends=}, python3-gi, gir1.2-gtk-4.0, gir1.2-webkit-6.0
+Depends: ${deps#shlibs:Depends=}, librsvg2-common, python3-gi, gir1.2-gtk-4.0, gir1.2-webkit-6.0
 Recommends: gnome-keyring
 Description: Orbit, an unofficial GTK authenticator with optional Proton sync
 CONTROL

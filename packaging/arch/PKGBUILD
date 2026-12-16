@@ -1,5 +1,5 @@
 pkgname=proton-authenticator-rs
-pkgver=2.3.6
+pkgver=2.3.7
 pkgrel=1
 pkgdesc='Orbit: unofficial native Rust and GTK4 2FA client with Proton sync'
 arch=('x86_64')

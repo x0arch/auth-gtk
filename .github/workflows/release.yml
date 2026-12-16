@@ -82,9 +82,9 @@ jobs:
           bash packaging/debian/build.sh /out
           DEB
 
-      - name: Check installation and login dependencies on Debian 13
+      - name: Check installation, SVG loading and login dependencies on Debian 13
         run: |
-          docker run --rm -i -v "$PWD/dist:/dist:ro" debian:13-slim bash -eu <<'TEST'
+          docker run --rm -i -v "$PWD/dist:/dist:ro" -v "$PWD/crates/auth-gtk/resources:/icons:ro" debian:13-slim bash -eu <<'TEST'
           apt-get update
           apt-get install -y --no-install-recommends /dist/*.deb
           test -s /usr/share/pixmaps/io.github.x0arch.AuthGtk.png
@@ -92,6 +92,7 @@ jobs:
           ldd /usr/bin/proton-authenticator-rs > /tmp/libs
           ! grep 'not found' /tmp/libs || exit 1
           python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("WebKit","6.0"); from gi.repository import Gtk, WebKit'
+          python3 -c 'import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf; GdkPixbuf.Pixbuf.new_from_file("/icons/magnifier.svg")'
           TEST
 
       - uses: actions/upload-artifact@v4

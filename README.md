@@ -76,7 +76,7 @@ Use a distribution release that provides the library versions above.
 sudo pacman -S --needed base-devel rust pkgconf gtk4 libadwaita fontconfig dbus python-gobject webkitgtk-6.0
 
 # Debian / Ubuntu
-sudo apt install build-essential pkg-config libglib2.0-dev-bin libgtk-4-dev libadwaita-1-dev libfontconfig1-dev libdbus-1-dev python3-gi gir1.2-webkit-6.0
+sudo apt install build-essential pkg-config libglib2.0-dev-bin libgtk-4-dev librsvg2-common libadwaita-1-dev libfontconfig1-dev libdbus-1-dev python3-gi gir1.2-webkit-6.0
 
 # Fedora
 sudo dnf install gcc pkgconf-pkg-config glib2-devel gtk4-devel libadwaita-devel fontconfig-devel dbus-devel python3-gobject webkitgtk6.0
