@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check project version and tag
+        shell: bash
+        run: |
+          version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+          grep -Fx "version = \"$version\"" Cargo.toml
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          fi
+          mkdir dist
+
+      - name: Build and test as an unprivileged user on Arch
+        run: |
+          docker run --rm -i -v "$PWD:/source:ro" -v "$PWD/dist:/out" archlinux:base-devel bash -eu <<'ARCH'
+          pacman -Syu --noconfirm --needed rust gtk4 libadwaita fontconfig python-gobject webkitgtk-6.0 dbus openssl git
+          useradd -m builder
+          mkdir /build
+          cp -R /source/. /build/
+          chown -R builder:builder /build
+          cd /build
+          runuser -u builder -- bash -eu <<'BUILD'
+          cargo test --locked -p auth-core -p auth-sync
+          cd packaging/arch
+          makepkg --clean
+          cp proton-authenticator-rs-*-x86_64.pkg.tar.zst ../../dist/orbit-x86_64.pkg.tar.zst
+          BUILD
+          cp dist/*.pkg.tar.zst /out/
+          ARCH
+
+      - name: Install in a clean Arch container
+        run: |
+          docker run --rm -i -v "$PWD/dist:/dist:ro" archlinux:base bash -eu <<'ARCH'
+          pacman -Syu --noconfirm
+          pacman -U --noconfirm /dist/*.pkg.tar.zst
+          test -s /usr/share/pixmaps/io.github.x0arch.AuthGtk.png
+          grep -Fx 'Exec=proton-authenticator-rs' /usr/share/applications/io.github.x0arch.AuthGtk.desktop
+          test -x /usr/bin/proton-authenticator-rs
+          ldd /usr/bin/proton-authenticator-rs > /tmp/libs
+          ! grep 'not found' /tmp/libs || exit 1
+          ARCH
+
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Verify and stage release for review
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes --notes-file - <<'NOTES'
+          Orbit for Arch Linux x86_64 includes offline codes, optional sync and backup import and export.
+          Install with `sudo pacman -U ./orbit-x86_64.pkg.tar.zst`. Unlock a Secret Service keyring before launch.
+          This unofficial client uses a private API and has no independent audit. Keep a separate, tested backup.
+
+          Check the downloaded files with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+          NOTES
