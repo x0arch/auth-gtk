@@ -57,18 +57,51 @@ jobs:
           ! grep 'not found' /tmp/libs || exit 1
           ARCH
 
-      - name: Generate checksums
-        working-directory: dist
-        run: sha256sum * > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-original
+          path: dist/
+          if-no-files-found: error
+
+  debian:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build Orbit on Debian 13
+        run: |
+          mkdir dist
+          docker run --rm -i -v "$PWD:/source:ro" -v "$PWD/dist:/out" rust:1-slim-trixie bash -eu <<'DEB'
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libadwaita-1-dev libfontconfig1-dev libdbus-1-dev libssl-dev libsqlite3-dev libglib2.0-dev-bin git
+          cp -R /source /build
+          cd /build
+          cargo build --locked --release -p auth-gtk --bin proton-authenticator
+          bash packaging/debian/build.sh /out
+          DEB
+
+      - name: Check installation and login dependencies on Debian 13
+        run: |
+          docker run --rm -i -v "$PWD/dist:/dist:ro" debian:13-slim bash -eu <<'TEST'
+          apt-get update
+          apt-get install -y --no-install-recommends /dist/*.deb
+          test -s /usr/share/pixmaps/io.github.x0arch.AuthGtk.png
+          grep -Fx 'Exec=proton-authenticator-rs' /usr/share/applications/io.github.x0arch.AuthGtk.desktop
+          ldd /usr/bin/proton-authenticator-rs > /tmp/libs
+          ! grep 'not found' /tmp/libs || exit 1
+          python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("WebKit","6.0"); from gi.repository import Gtk, WebKit'
+          TEST
 
       - uses: actions/upload-artifact@v4
         with:
-          name: packages
+          name: packages-debian
           path: dist/
           if-no-files-found: error
 
   draft:
-    needs: build
+    needs: [build, debian]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
@@ -76,18 +109,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: packages
+          pattern: packages-*
+          merge-multiple: true
           path: dist
       - name: Verify and stage release for review
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          sha256sum * > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" \
             --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes --notes-file - <<'NOTES'
-          Orbit for Arch Linux x86_64 includes offline codes, optional sync and backup import and export.
-          Install with `sudo pacman -U ./orbit-x86_64.pkg.tar.zst`. Unlock a Secret Service keyring before launch.
+          Orbit for Arch Linux and Debian 13 on x86_64 includes offline codes, optional sync and backup import and export.
+          Install with `sudo pacman -U ./orbit-x86_64.pkg.tar.zst` or `sudo apt install ./orbit-debian-13-amd64.deb`. Unlock a Secret Service keyring before launch.
           This unofficial client uses a private API and has no independent audit. Keep a separate, tested backup.
 
           Check the downloaded files with `sha256sum -c SHA256SUMS.txt --ignore-missing`.

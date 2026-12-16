@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/x0arch/orbit/releases/latest/download/orbit-x86_64.pkg.tar.zst"><b>Arch Linux · x86_64</b></a> ·
+  <a href="https://github.com/x0arch/orbit/releases/latest/download/orbit-x86_64.pkg.tar.zst"><b>Arch Linux</b></a> ·
+  <a href="https://github.com/x0arch/orbit/releases/latest/download/orbit-debian-13-amd64.deb"><b>Debian 13</b></a> ·
   <a href="https://github.com/x0arch/orbit/releases">All&nbsp;downloads</a>
 </p>
 
@@ -34,9 +35,17 @@
 
 ## Install
 
-### Arch Linux
+### Debian 13 (amd64)
 
-Download the x86_64 package above and install it from the directory containing the file.
+Download the Debian package above and run
+
+```sh
+sudo apt install ./orbit-debian-13-amd64.deb
+```
+
+### Arch Linux (x86_64)
+
+Download the Arch package above and install it from the directory containing the file.
 
 ```sh
 sudo pacman -U ./orbit-x86_64.pkg.tar.zst
@@ -48,6 +57,8 @@ To build the package yourself, install `base-devel` and run these commands from 
 cd packaging/arch
 makepkg -si
 ```
+
+### First launch
 
 Launch **Orbit** from the application menu or run `proton-authenticator-rs`. For the first launch, unlock a Secret Service keyring such as GNOME Keyring or KeePassXC with Secret Service integration enabled.
 

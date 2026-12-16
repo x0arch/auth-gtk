@@ -448,7 +448,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "auth-core"
-version = "2.3.5"
+version = "2.3.6"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "auth-gtk"
-version = "2.3.5"
+version = "2.3.6"
 dependencies = [
  "async-channel",
  "auth-core",
@@ -491,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "auth-sync"
-version = "2.3.5"
+version = "2.3.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "auth-core",
@@ -4066,7 +4066,7 @@ checksum = "263a3f48f01e7309e857138bd47f785585b4a005e8e56c6d2824ce91195999c3"
 
 [[package]]
 name = "proton-authenticator"
-version = "2.3.5"
+version = "2.3.6"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -4105,7 +4105,7 @@ dependencies = [
 
 [[package]]
 name = "proton-pass-derive"
-version = "2.3.5"
+version = "2.3.6"
 dependencies = [
  "quote",
  "syn 3.0.9",
@@ -4113,7 +4113,7 @@ dependencies = [
 
 [[package]]
 name = "proton-pass-totp"
-version = "2.3.5"
+version = "2.3.6"
 dependencies = [
  "criterion",
  "proton-pass-derive",
